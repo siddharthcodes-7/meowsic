@@ -195,12 +195,12 @@ fun GlassTabBar(
                 CustomNavigationBarItem(
                     selected = isSelected,
                     onClick = { onTabSelected(index) },
-                    indicatorColor = palette.primaryContainer,
+                    indicatorColor = palette.primaryContainer.copy(alpha = 1f),
                     selectedIcon = {
                         Icon(
                             imageVector = tab.selectedIcon,
                             contentDescription = tab.title,
-                            tint = palette.primary
+                            tint = palette.onPrimaryContainer
                         )
                     },
                     icon = {

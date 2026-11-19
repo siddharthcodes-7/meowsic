@@ -36,7 +36,7 @@ fun GlassBackdrop(
     val palette = paletteState.value
     val backgroundBrush = Brush.verticalGradient(
         colors = listOf(
-            palette.surfaceContainerHigh.copy(alpha = 0.85f),
+            palette.surfaceContainerHigh,
             MaterialTheme.colorScheme.background,
             Color(0xFF0E0918)
         )
@@ -49,6 +49,7 @@ fun GlassBackdrop(
         Box(
             modifier = modifier
                 .fillMaxSize()
+                .background(Color(0xFF0E0918))
                 .background(backgroundBrush),
             content = content
         )
