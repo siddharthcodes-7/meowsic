@@ -16,7 +16,7 @@ val MeowsicSurfaceContainerHigh = Color(0xFF261C3C)
 val MeowsicSurfaceContainerHighest = Color(0xFF33274D)
 
 // Backward-compatible tokens for existing references
-val MeoDeepObsidian = Color(0xFF0E0918)
+val MeoDeepOnyx = Color(0xFF0E0918)
 val MeoMidnight = Color(0xFF161024)
 val MeoGlassWhite = Color(0x1AFFFFFF)
 val MeoGlassBorder = Color(0x2EFFFFFF)

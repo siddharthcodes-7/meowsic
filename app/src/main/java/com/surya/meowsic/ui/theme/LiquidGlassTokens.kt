@@ -137,16 +137,16 @@ object LiquidGlassTokens {
         ) {
             mutableStateOf(
                 AmbientPalette(
-                    primary = primary,
-                    secondary = secondary,
-                    tertiary = tertiary,
-                    surfaceTint = surfaceTint,
-                    accent = accent,
-                    onPrimary = onPrimary,
-                    primaryContainer = primaryContainer,
-                    onPrimaryContainer = onPrimaryContainer,
-                    surfaceContainer = surfaceContainer,
-                    surfaceContainerHigh = surfaceContainerHigh
+                    primary = primary.copy(alpha = 1f),
+                    secondary = secondary.copy(alpha = 1f),
+                    tertiary = tertiary.copy(alpha = 1f),
+                    surfaceTint = surfaceTint.copy(alpha = 1f),
+                    accent = accent.copy(alpha = 1f),
+                    onPrimary = onPrimary.copy(alpha = 1f),
+                    primaryContainer = primaryContainer.copy(alpha = 1f),
+                    onPrimaryContainer = onPrimaryContainer.copy(alpha = 1f),
+                    surfaceContainer = surfaceContainer.copy(alpha = 1f),
+                    surfaceContainerHigh = surfaceContainerHigh.copy(alpha = 1f)
                 )
             )
         }
@@ -200,16 +200,16 @@ object LiquidGlassTokens {
         val onPri = if (lightPrimary.luminance() > 0.45f) Color(0xFF1D102B) else Color.White
 
         return AmbientPalette(
-            primary = lightPrimary,
-            secondary = lerpColor(base, MeowsicPink, 0.35f),
-            tertiary = lerpColor(base, MeowsicOrange, 0.35f),
-            surfaceTint = darkContainer,
-            accent = lightPrimary,
-            onPrimary = onPri,
-            primaryContainer = darkContainer,
-            onPrimaryContainer = lerpColor(lightPrimary, Color.White, 0.55f),
-            surfaceContainer = surfaceContainer,
-            surfaceContainerHigh = surfaceContainerHigh
+            primary = lightPrimary.copy(alpha = 1f),
+            secondary = lerpColor(base, MeowsicPink, 0.35f).copy(alpha = 1f),
+            tertiary = lerpColor(base, MeowsicOrange, 0.35f).copy(alpha = 1f),
+            surfaceTint = darkContainer.copy(alpha = 1f),
+            accent = lightPrimary.copy(alpha = 1f),
+            onPrimary = onPri.copy(alpha = 1f),
+            primaryContainer = darkContainer.copy(alpha = 1f),
+            onPrimaryContainer = lerpColor(lightPrimary, Color.White, 0.55f).copy(alpha = 1f),
+            surfaceContainer = surfaceContainer.copy(alpha = 1f),
+            surfaceContainerHigh = surfaceContainerHigh.copy(alpha = 1f)
         )
     }
 
