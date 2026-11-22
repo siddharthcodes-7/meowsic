@@ -1,6 +1,10 @@
 package com.surya.meowsic.presentation.library
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,9 +30,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.DropdownMenu
@@ -42,6 +49,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +61,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.rounded.Groups
+import com.surya.meowsic.data.download.MeowsicDownloadManager
+import com.surya.meowsic.data.together.MeowsicTogetherEngine
+import com.surya.meowsic.presentation.together.MeowsicTogetherScreen
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -84,13 +99,31 @@ fun LibraryScreen(
     val likedCount by libraryViewModel.likedCount.collectAsState()
     val playlists by libraryViewModel.playlistsWithCount.collectAsState()
     val playlistThumbnails by libraryViewModel.playlistThumbnails.collectAsState()
+    val togetherState by MeowsicTogetherEngine.state.collectAsState()
+    val downloadedSongs by MeowsicDownloadManager.downloadedSongs.collectAsState()
+    val downloadStates by MeowsicDownloadManager.downloadStates.collectAsState()
 
     var showLikedSongs by rememberSaveable { mutableStateOf(false) }
+    var showDownloadedSongs by rememberSaveable { mutableStateOf(false) }
     var selectedPlaylistId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showTogether by rememberSaveable { mutableStateOf(false) }
     var playlistToRename by remember { mutableStateOf<PlaylistWithCount?>(null) }
+    var editingCoverPlaylistId by remember { mutableStateOf<Long?>(null) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pendingCropUri = uri
+        } else {
+            editingCoverPlaylistId = null
+        }
+    }
 
     val context = LocalContext.current
+    LaunchedEffect(Unit) { MeowsicDownloadManager.init(context) }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -154,15 +187,55 @@ fun LibraryScreen(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
 
-                            ExtendedFloatingActionButton(
-                                onClick = { showCreateDialog = true },
-                                shape = CircleShape,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Create Playlist")
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("New Playlist", fontWeight = FontWeight.Bold)
+                                Surface(
+                                    onClick = { showTogether = true },
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Groups,
+                                            contentDescription = "Listen Together",
+                                            tint = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        if (togetherState.inRoom) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .offset(x = 1.dp, y = 1.dp)
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF0F0F13)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF4CAF50))
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                ExtendedFloatingActionButton(
+                                    onClick = { showCreateDialog = true },
+                                    shape = CircleShape,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Create Playlist")
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("New Playlist", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -222,6 +295,81 @@ fun LibraryScreen(
                         }
                     }
 
+                    // Downloaded Songs Pinned Expressive Banner Card
+                    item {
+                        val totalBytes = remember(downloadedSongs) { downloadedSongs.sumOf { it.fileSizeBytes } }
+                        val activeDownloadsCount = remember(downloadStates) {
+                            downloadStates.values.count { it is com.surya.meowsic.data.download.DownloadStatus.Downloading }
+                        }
+                        val subtitleText = when {
+                            activeDownloadsCount > 0 && downloadedSongs.isNotEmpty() ->
+                                "${downloadedSongs.size} offline tracks • ${MeowsicDownloadManager.formatFileSize(totalBytes)} • $activeDownloadsCount downloading"
+                            activeDownloadsCount > 0 ->
+                                "Downloading $activeDownloadsCount track${if (activeDownloadsCount == 1) "" else "s"}..."
+                            downloadedSongs.isNotEmpty() ->
+                                "${downloadedSongs.size} offline tracks • ${MeowsicDownloadManager.formatFileSize(totalBytes)}"
+                            else ->
+                                "Download songs to listen offline"
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable { showDownloadedSongs = true },
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color(0xFF102A28)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xFF0E2927),
+                                                Color(0xFF173A36)
+                                            )
+                                        )
+                                    )
+                                    .padding(18.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF26A69A)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DownloadDone,
+                                        contentDescription = "Downloaded Songs",
+                                        tint = Color(0xFF051C19),
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Downloaded Songs",
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 18.sp
+                                        ),
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Text(
                             text = "Your Playlists (${playlists.size})",
@@ -273,6 +421,20 @@ fun LibraryScreen(
                                 thumbnails = thumbs,
                                 onClick = { selectedPlaylistId = item.playlist.id },
                                 onRename = { playlistToRename = item },
+                                onChangeCover = {
+                                    editingCoverPlaylistId = item.playlist.id
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onRemoveCover = if (!item.playlist.coverImagePath.isNullOrBlank()) {
+                                    {
+                                        libraryViewModel.updatePlaylistCover(item.playlist.id, null)
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Restored collage cover")
+                                        }
+                                    }
+                                } else null,
                                 onDelete = {
                                     libraryViewModel.deletePlaylist(item.playlist.id, context)
                                     scope.launch {
@@ -307,14 +469,48 @@ fun LibraryScreen(
         )
     }
 
+    if (showTogether) {
+        MeowsicTogetherScreen(
+            onDismiss = { showTogether = false }
+        )
+    }
+
+    if (showDownloadedSongs) {
+        MeowsicDownloadedSongsSheet(
+            searchViewModel = searchViewModel,
+            onDismiss = { showDownloadedSongs = false }
+        )
+    }
+
     playlistToRename?.let { target ->
-        SimpleNameDialog(
+        PlaylistNameDialog(
             title = "Rename Playlist",
             initialValue = target.playlist.name,
             onDismiss = { playlistToRename = null },
             onConfirm = { newName ->
                 libraryViewModel.renamePlaylist(target.playlist.id, newName)
                 playlistToRename = null
+            }
+        )
+    }
+
+    if (pendingCropUri != null && editingCoverPlaylistId != null) {
+        MeowsicCoverCropDialog(
+            sourceUri = pendingCropUri!!,
+            onDismiss = {
+                pendingCropUri = null
+                editingCoverPlaylistId = null
+            },
+            onCropped = { savedPath ->
+                val id = editingCoverPlaylistId
+                if (id != null) {
+                    libraryViewModel.updatePlaylistCover(id, savedPath)
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Playlist cover updated")
+                    }
+                }
+                pendingCropUri = null
+                editingCoverPlaylistId = null
             }
         )
     }
@@ -330,6 +526,8 @@ private fun MeowsicPlaylistItemCard(
     thumbnails: List<String>,
     onClick: () -> Unit,
     onRename: () -> Unit,
+    onChangeCover: () -> Unit,
+    onRemoveCover: (() -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -410,6 +608,24 @@ private fun MeowsicPlaylistItemCard(
                             onRename()
                         }
                     )
+                    DropdownMenuItem(
+                        text = { Text("Change Cover") },
+                        leadingIcon = { Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onChangeCover()
+                        }
+                    )
+                    if (!item.playlist.coverImagePath.isNullOrBlank() && onRemoveCover != null) {
+                        DropdownMenuItem(
+                            text = { Text("Remove Custom Cover") },
+                            leadingIcon = { Icon(Icons.Rounded.HideImage, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onRemoveCover()
+                            }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Delete") },
                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
