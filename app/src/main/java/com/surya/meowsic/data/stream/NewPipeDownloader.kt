@@ -50,6 +50,12 @@ class NewPipeDownloader(
             headersBuilder.add("User-Agent", DEFAULT_USER_AGENT)
         }
 
+        val requestUrl = request.url().orEmpty()
+        val authCookie = com.surya.meowsic.data.auth.YouTubeAccountManager.accountState.value.cookie
+        if (authCookie.isNotBlank() && (requestUrl.contains("youtube.com") || requestUrl.contains("googlevideo.com"))) {
+            headersBuilder.add("Cookie", authCookie)
+        }
+
         val requestBody = request.dataToSend()?.toRequestBody(
             "application/octet-stream".toMediaTypeOrNull()
         )

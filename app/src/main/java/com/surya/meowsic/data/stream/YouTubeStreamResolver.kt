@@ -108,22 +108,47 @@ object YouTubeStreamResolver {
                 val streamInfo = StreamInfo.getInfo(service, canonicalUrl)
 
                 // 1. Try dedicated audio streams first
-                val audioStreams = streamInfo.audioStreams.orEmpty()
+                val playableStreams = streamInfo.audioStreams.orEmpty().filter { !it.content.isNullOrBlank() }
                 var selectedUrl: String? = null
 
-                if (audioStreams.isNotEmpty()) {
-                    // Prefer M4A streams for best Android Media3/ExoPlayer audio compatibility
-                    val m4aStreams = audioStreams.filter { it.format == MediaFormat.M4A }
-                    val stream = (m4aStreams.ifEmpty { audioStreams }).maxByOrNull { it.averageBitrate }
+                if (playableStreams.isNotEmpty()) {
+                    // Tier 1 (Highest Free Quality — 48 kHz Opus, up to ~160 kbps VBR):
+                    val tier1 = playableStreams
+                        .filter { s ->
+                            (s.itag == 251 || s.codec?.contains("opus", ignoreCase = true) == true || s.format?.suffix.equals("webm", ignoreCase = true)) &&
+                                !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate)
+                        }
+                        .maxByOrNull { it.averageBitrate }
+
+                    // Tier 2 (Standard Fallback — 44.1 kHz AAC-LC, ~128 kbps):
+                    val tier2 = if (tier1 == null) {
+                        playableStreams
+                            .filter { s ->
+                                (s.itag == 140 || s.codec?.contains("mp4a.40.2", ignoreCase = true) == true || s.format?.suffix.equals("m4a", ignoreCase = true)) &&
+                                    !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate)
+                            }
+                            .maxByOrNull { it.averageBitrate }
+                    } else null
+
+                    // Tier 3 (Safe Non-HE-AAC Fallback):
+                    val tier3 = if (tier1 == null && tier2 == null) {
+                        playableStreams
+                            .filter { s -> !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate) }
+                            .maxByOrNull { it.averageBitrate }
+                    } else null
+
+                    // Tier 4 (Last-Resort Fallback):
+                    val stream = tier1 ?: tier2 ?: tier3 ?: playableStreams.maxByOrNull { it.averageBitrate }
+
                     selectedUrl = stream?.content
                     if (!selectedUrl.isNullOrBlank()) {
-                        Log.d(TAG, "Selected dedicated audio stream: format=${stream?.format}, bitrate=${stream?.averageBitrate}")
+                        Log.d(TAG, "Selected dedicated audio stream: format=${stream?.format}, itag=${stream?.itag}, codec=${stream?.codec}, bitrate=${stream?.averageBitrate}")
                     }
                 }
 
                 // 2. Fallback to progressive video streams (contains complete audio track) if audioStreams is empty
                 if (selectedUrl.isNullOrBlank()) {
-                    val videoStreams = streamInfo.videoStreams.orEmpty()
+                    val videoStreams = streamInfo.videoStreams.orEmpty().filter { !it.content.isNullOrBlank() }
                     if (videoStreams.isNotEmpty()) {
                         val progressiveStream = selectBestProgressiveStream(videoStreams)
                         selectedUrl = progressiveStream?.content
@@ -151,6 +176,15 @@ object YouTubeStreamResolver {
                 return@withContext null
             }
         }
+
+    // Helper to reject HE-AAC / 22.05 kHz SBR streams that trigger 2x speed AudioTrack bugs on Android
+    private fun isHeAacOrLowSampleRate(codec: String?, itag: Int, averageBitrate: Int): Boolean {
+        val normalizedCodec = codec?.lowercase().orEmpty()
+        return itag == 139 ||
+            normalizedCodec.contains("mp4a.40.5") ||
+            normalizedCodec.contains("mp4a.40.29") ||
+            (averageBitrate in 1..63)
+    }
 
     private fun selectBestProgressiveStream(streams: List<VideoStream>): VideoStream? {
         val mp4Streams = streams.filter { it.format == MediaFormat.MPEG_4 }
