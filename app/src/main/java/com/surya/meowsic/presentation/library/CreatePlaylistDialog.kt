@@ -57,18 +57,13 @@ fun CreatePlaylistDialog(
     val context = LocalContext.current
     var playlistName by remember { mutableStateOf("") }
     var coverUriString by remember { mutableStateOf<String?>(null) }
+    var pendingCropUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            coverUriString = uri.toString()
+            pendingCropUri = uri
         }
     }
 
@@ -181,5 +176,16 @@ fun CreatePlaylistDialog(
                 }
             }
         }
+    }
+
+    if (pendingCropUri != null) {
+        MeowsicCoverCropDialog(
+            sourceUri = pendingCropUri!!,
+            onDismiss = { pendingCropUri = null },
+            onCropped = { savedPath ->
+                coverUriString = savedPath
+                pendingCropUri = null
+            }
+        )
     }
 }

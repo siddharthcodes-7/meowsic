@@ -156,7 +156,7 @@ fun AddToPlaylistSheet(
     }
 
     if (showNewNameDialog) {
-        SimpleNameDialog(
+        PlaylistNameDialog(
             title = "New Playlist",
             initialValue = "",
             onDismiss = { showNewNameDialog = false },
@@ -169,7 +169,7 @@ fun AddToPlaylistSheet(
 }
 
 @Composable
-fun SimpleNameDialog(
+fun PlaylistNameDialog(
     title: String,
     initialValue: String,
     onDismiss: () -> Unit,
