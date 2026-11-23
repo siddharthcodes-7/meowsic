@@ -1,12 +1,51 @@
 package com.surya.meowsic
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import com.surya.meowsic.data.stream.YouTubeStreamResolver
+import okhttp3.OkHttpClient
 
-class MeowMusicApplication : Application() {
+class MeowMusicApplication : Application(), ImageLoaderFactory {
+
     override fun onCreate() {
         super.onCreate()
-        // Initialize NewPipe safely at application startup
         YouTubeStreamResolver.initialize()
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        val okHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request().newBuilder()
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                    )
+                    .build()
+                chain.proceed(request)
+            }
+            .build()
+
+        return ImageLoader.Builder(this)
+            .okHttpClient(okHttpClient)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("meowsic_artwork_disk_cache"))
+                    .maxSizeBytes(250L * 1024L * 1024L) // 250 MB persistent artwork cache
+                    .build()
+            }
+            .crossfade(true)
+            .respectCacheHeaders(false)
+            .build()
     }
 }
