@@ -1,5 +1,6 @@
 package com.surya.meowsic.presentation.player
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -8,11 +9,16 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,21 +30,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -61,6 +72,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +84,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -79,6 +92,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.surya.meowsic.data.download.DownloadStatus
+import com.surya.meowsic.data.download.MeowsicDownloadManager
 import com.surya.meowsic.presentation.library.AddToPlaylistSheet
 import com.surya.meowsic.presentation.library.LibraryViewModel
 import com.surya.meowsic.presentation.search.RepeatMode
@@ -116,6 +131,7 @@ fun FullScreenPlayer(
     val repeatMode by viewModel.repeatMode.collectAsState()
     val queue by viewModel.queue.collectAsState()
     val currentIndex by viewModel.currentIndex.collectAsState()
+    val lyricsState by viewModel.lyricsState.collectAsState()
 
     val currentSong = song ?: return
     val isLiked by remember(currentSong.id) {
@@ -125,9 +141,16 @@ fun FullScreenPlayer(
 
     var showQueueSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showFullscreenLyrics by rememberSaveable { mutableStateOf(false) }
+    var showRomanized by rememberSaveable { mutableStateOf(true) }
+    val scrollState = rememberScrollState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val downloadStates by viewModel.downloadStates.collectAsState()
+    val downloadStatus = downloadStates[currentSong.id] ?: DownloadStatus.NotDownloaded
+    LaunchedEffect(Unit) { MeowsicDownloadManager.init(context) }
 
     val palette = LocalAmbientPalette.current
     val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -155,14 +178,20 @@ fun FullScreenPlayer(
             .graphicsLayer {
                 translationY = animatedDragY.coerceAtLeast(0f)
             }
+            .background(Color(0xFF120D1D))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        palette.primaryContainer,
-                        palette.surfaceContainerHigh,
-                        palette.surfaceContainer
+                        palette.primaryContainer.copy(alpha = 1f),
+                        palette.surfaceContainerHigh.copy(alpha = 1f),
+                        palette.surfaceContainer.copy(alpha = 1f)
                     )
                 )
+            )
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = {}
             )
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
@@ -176,25 +205,34 @@ fun FullScreenPlayer(
                     },
                     onDragCancel = { dragOffsetY = 0f }
                 ) { change, dragAmount ->
-                    if (dragOffsetY + dragAmount >= 0f) {
+                    if (scrollState.value == 0 && (dragOffsetY + dragAmount >= 0f)) {
                         change.consume()
                         dragOffsetY += dragAmount
                     }
                 }
             }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    top = statusBarPadding + 12.dp,
-                    bottom = navBarPadding + 16.dp,
-                    start = 24.dp,
-                    end = 24.dp
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val viewportHeight = maxHeight
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+            ) {
+                // Main Player Viewport (100% identical in size and layout before scrolling)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(viewportHeight)
+                        .padding(
+                            top = statusBarPadding + 12.dp,
+                            bottom = navBarPadding + 16.dp,
+                            start = 24.dp,
+                            end = 24.dp
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
             // 1. Meowsic SubHeader Top Bar (Collapse button + Next Up Queue Pill)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -271,11 +309,36 @@ fun FullScreenPlayer(
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (currentSong.thumbnailUrl.isNotBlank()) {
+                        val context = LocalContext.current
+                        val highResArtworkUrl = remember(currentSong.thumbnailUrl, currentSong.id) {
+                            SearchViewModel.upgradeToHighResArtwork(currentSong.thumbnailUrl, currentSong.id)
+                        }
+                        val fallbackUrl = remember(currentSong.id) {
+                            SearchViewModel.fallbackArtworkUrl(currentSong.id)
+                        }
+                        var currentArtworkUrl by remember(highResArtworkUrl) { mutableStateOf(highResArtworkUrl) }
+                        var artworkFailed by remember(highResArtworkUrl) { mutableStateOf(false) }
+
+                        if (currentArtworkUrl.isNotBlank() && !artworkFailed) {
                             AsyncImage(
-                                model = currentSong.thumbnailUrl,
+                                model = coil.request.ImageRequest.Builder(context)
+                                    .data(currentArtworkUrl)
+                                    .addHeader(
+                                        "User-Agent",
+                                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                                    )
+                                    .size(coil.size.Size.ORIGINAL)
+                                    .crossfade(true)
+                                    .build(),
                                 contentDescription = currentSong.title,
                                 contentScale = ContentScale.Crop,
+                                onError = {
+                                    if (currentArtworkUrl != fallbackUrl && fallbackUrl.isNotBlank()) {
+                                        currentArtworkUrl = fallbackUrl
+                                    } else {
+                                        artworkFailed = true
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -332,21 +395,92 @@ fun FullScreenPlayer(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                FilledIconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        showAddToPlaylistSheet = true
-                    },
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = palette.onPrimaryContainer.copy(alpha = 0.14f),
-                        contentColor = palette.onPrimaryContainer
-                    ),
-                    modifier = Modifier.size(46.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlaylistAdd,
-                        contentDescription = "Add to Playlist"
-                    )
+                    val isDownloaded = downloadStatus is DownloadStatus.Downloaded
+                    val isDownloading = downloadStatus is DownloadStatus.Downloading
+                    FilledIconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when (downloadStatus) {
+                                is DownloadStatus.NotDownloaded,
+                                is DownloadStatus.Failed -> {
+                                    MeowsicDownloadManager.downloadSong(context, currentSong, durationMs)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Downloading \"${currentSong.title}\"...")
+                                    }
+                                }
+                                is DownloadStatus.Downloading -> {
+                                    MeowsicDownloadManager.cancelDownload(currentSong.id)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Download cancelled")
+                                    }
+                                }
+                                is DownloadStatus.Downloaded -> {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Saved for offline listening")
+                                    }
+                                }
+                            }
+                        },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = if (isDownloaded) {
+                                palette.primary.copy(alpha = 0.24f)
+                            } else {
+                                palette.onPrimaryContainer.copy(alpha = 0.14f)
+                            },
+                            contentColor = if (isDownloaded) {
+                                palette.primary
+                            } else {
+                                palette.onPrimaryContainer
+                            }
+                        ),
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        when (val status = downloadStatus) {
+                            is DownloadStatus.Downloading -> {
+                                CircularProgressIndicator(
+                                    progress = { status.progress.coerceIn(0f, 1f) },
+                                    strokeWidth = 2.5.dp,
+                                    color = palette.primary,
+                                    trackColor = palette.onPrimaryContainer.copy(alpha = 0.22f),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            is DownloadStatus.Downloaded -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.DownloadDone,
+                                    contentDescription = "Downloaded for offline listening",
+                                    tint = palette.primary
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = if (isDownloading) "Cancel Download" else "Download for offline listening"
+                                )
+                            }
+                        }
+                    }
+
+                    FilledIconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showAddToPlaylistSheet = true
+                        },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = palette.onPrimaryContainer.copy(alpha = 0.14f),
+                            contentColor = palette.onPrimaryContainer
+                        ),
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            contentDescription = "Add to Playlist"
+                        )
+                    }
                 }
             }
 
@@ -386,12 +520,67 @@ fun FullScreenPlayer(
             )
         }
 
+        // 7. Scroll-Down Lyrics Card
+        MeowsicLyricsCard(
+            lyricsState = lyricsState,
+            currentPositionMs = positionMs,
+            palette = palette,
+            showRomanized = showRomanized,
+            onToggleRomanized = { showRomanized = !showRomanized },
+            onSeekTo = { viewModel.seekTo(it) },
+            onRetry = { viewModel.retryLyrics() },
+            onExpandFullscreen = { showFullscreenLyrics = true }
+        )
+
+        Spacer(modifier = Modifier.navigationBarsPadding().height(24.dp))
+    }
+}
+
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = navBarPadding + 16.dp)
         )
+
+        // Pinned top status-bar gradient scrim to prevent overlap when scrolling down
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(statusBarPadding + 20.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.75f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        AnimatedVisibility(
+            visible = showFullscreenLyrics,
+            enter = fadeIn() + slideInVertically { it / 6 },
+            exit = fadeOut() + slideOutVertically { it / 6 }
+        ) {
+            MeowsicFullscreenLyricsOverlay(
+                song = currentSong,
+                lyricsState = lyricsState,
+                currentPositionMs = positionMs,
+                durationMs = durationMs,
+                isPlaying = isPlaying,
+                palette = palette,
+                showRomanized = showRomanized,
+                onToggleRomanized = { showRomanized = !showRomanized },
+                onSeekTo = { viewModel.seekTo(it) },
+                onPlayPause = { viewModel.togglePlayPause() },
+                onPrevious = { viewModel.playPrevious() },
+                onNext = { viewModel.playNext(true) },
+                onRetry = { viewModel.retryLyrics() },
+                onClose = { showFullscreenLyrics = false }
+            )
+        }
     }
 
     if (showQueueSheet) {
