@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,41 +21,41 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.surya.meowsic.presentation.search.SearchViewModel
+import com.surya.meowsic.presentation.search.SongThumbnailImage
 import com.surya.meowsic.ui.glass.AutoScrollingText
 import com.surya.meowsic.ui.glass.LocalAmbientPalette
-import kotlin.math.max
+
+private val MiniPlayerHeight = 64.dp
 
 /**
- * Meowsic MiniPlayer implementation: presentation/components/UnifiedPlayerSheetShared.kt (MiniPlayerContentInternal)
+ * Meowsic MiniPlayer: Unified mini player content component
  */
 @Composable
 fun MiniPlayer(
@@ -66,22 +67,38 @@ fun MiniPlayer(
     val isPlaying by viewModel.isPlaying.collectAsState()
     val isResolving by viewModel.isResolving.collectAsState()
     val isBuffering by viewModel.isBuffering.collectAsState()
-    val positionMs by viewModel.playbackPosition.collectAsState()
-    val durationMs by viewModel.duration.collectAsState()
 
     val currentSong = song ?: return
     val palette = LocalAmbientPalette.current
     val haptic = LocalHapticFeedback.current
 
-    val isLoading = isResolving || isBuffering
-    val progress = if (durationMs > 0L) {
-        (positionMs.toFloat() / max(durationMs, 1L).toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    val isPreparingPlayback = isResolving || isBuffering
+    val controlsEnabled = !isResolving
+
+    val previousInteraction = remember { MutableInteractionSource() }
+    val playPauseInteraction = remember { MutableInteractionSource() }
+    val nextInteraction = remember { MutableInteractionSource() }
+    val miniPlayerIndication = remember { ripple(bounded = false) }
 
     val containerBg by animateColorAsState(
-        targetValue = palette.primaryContainer,
+        targetValue = palette.primaryContainer.copy(alpha = 1f),
         animationSpec = tween(400),
         label = "miniPlayerBg"
+    )
+    val playButtonBg by animateColorAsState(
+        targetValue = palette.primary.copy(alpha = 1f),
+        animationSpec = tween(400),
+        label = "miniPlayerPlayBg"
+    )
+    val playButtonIcon by animateColorAsState(
+        targetValue = palette.onPrimary.copy(alpha = 1f),
+        animationSpec = tween(400),
+        label = "miniPlayerPlayIcon"
+    )
+    val contentTextColor by animateColorAsState(
+        targetValue = palette.onPrimaryContainer.copy(alpha = 1f),
+        animationSpec = tween(400),
+        label = "miniPlayerContent"
     )
 
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
@@ -90,7 +107,8 @@ fun MiniPlayer(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
+            .height(MiniPlayerHeight)
+            .clip(RoundedCornerShape(32.dp))
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onOpenFullScreen()
@@ -128,160 +146,149 @@ fun MiniPlayer(
                     verticalDrag += dragAmount
                 }
             },
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(32.dp),
         color = containerBg,
-        tonalElevation = 8.dp,
+        tonalElevation = 0.dp,
         shadowElevation = 10.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(66.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Circular Artwork + Buffering Spinner Overlay (Meowsic style)
-                Box(
-                    modifier = Modifier.size(46.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(containerBg)
+                .padding(start = 10.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                key(currentSong.id) {
+                    Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(CircleShape),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                            .clip(CircleShape)
+                            .background(Color(0xFF1F242A))
                     ) {
-                        if (currentSong.thumbnailUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = currentSong.thumbnailUrl,
-                                contentDescription = currentSong.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MusicNote,
-                                    contentDescription = null,
-                                    tint = palette.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(46.dp),
-                            color = palette.primary,
-                            strokeWidth = 2.5.dp
+                        SongThumbnailImage(
+                            thumbnailUrl = currentSong.thumbnailUrl,
+                            videoId = currentSong.id,
+                            contentDescription = currentSong.title,
+                            iconTint = contentTextColor,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                // AutoScrolling Title & Artist
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    AutoScrollingText(
-                        text = currentSong.title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = palette.onPrimaryContainer
-                    )
-                    AutoScrollingText(
-                        text = if (isResolving) "Loading stream..." else currentSong.artist,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                        color = palette.onPrimaryContainer.copy(alpha = 0.75f)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Previous Button (36.dp circle)
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(palette.onPrimary)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.playPrevious()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous",
-                        tint = palette.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Play/Pause Button (38.dp circle in Primary)
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(palette.primary)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.togglePlayPause()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = palette.onPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Next Button (36.dp circle)
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(palette.onPrimary)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.playNext(true)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        tint = palette.primary,
-                        modifier = Modifier.size(20.dp)
+                if (isPreparingPlayback) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(44.dp),
+                        strokeWidth = 2.dp,
+                        color = playButtonBg
                     )
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { progress },
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
+                val titleStyle = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp
+                )
+                val artistStyle = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.sp,
+                    letterSpacing = 0.sp
+                )
+
+                AutoScrollingText(
+                    text = if (isResolving) "Preparing playback…" else currentSong.title,
+                    style = titleStyle,
+                    color = contentTextColor
+                )
+                AutoScrollingText(
+                    text = if (isResolving) "Loading audio…" else currentSong.artist,
+                    style = artistStyle,
+                    color = contentTextColor.copy(alpha = 0.72f)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // Previous Button (36.dp circle)
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .padding(horizontal = 16.dp),
-                color = palette.primary,
-                trackColor = palette.onPrimaryContainer.copy(alpha = 0.16f),
-                strokeCap = StrokeCap.Round
-            )
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(playButtonIcon)
+                    .clickable(
+                        interactionSource = previousInteraction,
+                        indication = miniPlayerIndication,
+                        enabled = controlsEnabled
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.playPrevious()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = "Previous",
+                    tint = playButtonBg,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // Play / Pause Button (36.dp circle)
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(playButtonBg)
+                    .clickable(
+                        interactionSource = playPauseInteraction,
+                        indication = miniPlayerIndication,
+                        enabled = controlsEnabled
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.togglePlayPause()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = playButtonIcon,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // Next Button (36.dp circle)
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(playButtonIcon)
+                    .clickable(
+                        interactionSource = nextInteraction,
+                        indication = miniPlayerIndication,
+                        enabled = controlsEnabled
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.playNext(true)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "Next",
+                    tint = playButtonBg,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
 }
