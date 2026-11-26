@@ -10,7 +10,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +83,8 @@ fun RowScope.CustomNavigationBarItem(
     unselectedIconColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     selectedTextColor: Color = MaterialTheme.colorScheme.onSurface,
     unselectedTextColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    indicatorColor: Color = MaterialTheme.colorScheme.secondaryContainer
+    indicatorColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    indicatorBorder: BorderStroke? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -139,6 +142,11 @@ fun RowScope.CustomNavigationBarItem(
                         .size(width = 64.dp, height = 32.dp)
                         .clip(CircleShape)
                         .background(indicatorColor)
+                        .then(
+                            if (indicatorBorder != null) {
+                                Modifier.border(indicatorBorder, CircleShape)
+                            } else Modifier
+                        )
                 )
             }
 
@@ -171,16 +179,30 @@ fun GlassTabBar(
 ) {
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val tabs = MeowsicTab.entries
+    val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .padding(bottom = navBarBottomPadding.coerceAtLeast(8.dp)),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
-        shadowElevation = 10.dp
+            .padding(bottom = navBarBottomPadding.coerceAtLeast(8.dp))
+            .then(
+                if (liquidGlassEnabled) {
+                    Modifier.meowsicLiquidGlass(
+                        shape = CircleShape,
+                        cornerRadius = 36.dp,
+                        blurRadius = 8.dp,
+                        refractionHeight = 24.dp,
+                        refractionAmount = 24.dp,
+                        chromaticAberration = true,
+                        tintColor = Color(0xFF0A0A0E).copy(alpha = 0.36f)
+                    )
+                } else Modifier
+            ),
+        shape = if (liquidGlassEnabled) CircleShape else RoundedCornerShape(28.dp),
+        color = if (liquidGlassEnabled) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = if (liquidGlassEnabled) 0.dp else 6.dp,
+        shadowElevation = if (liquidGlassEnabled) 0.dp else 10.dp
     ) {
         Row(
             modifier = Modifier
@@ -195,19 +217,30 @@ fun GlassTabBar(
                 CustomNavigationBarItem(
                     selected = isSelected,
                     onClick = { onTabSelected(index) },
-                    indicatorColor = palette.primaryContainer.copy(alpha = 1f),
+                    indicatorColor = if (liquidGlassEnabled) {
+                        Color.White.copy(alpha = 0.16f)
+                    } else {
+                        palette.primaryContainer.copy(alpha = 1f)
+                    },
+                    indicatorBorder = if (liquidGlassEnabled) {
+                        BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                    } else null,
                     selectedIcon = {
                         Icon(
                             imageVector = tab.selectedIcon,
                             contentDescription = tab.title,
-                            tint = palette.onPrimaryContainer
+                            tint = if (liquidGlassEnabled) Color.White else palette.onPrimaryContainer
                         )
                     },
                     icon = {
                         Icon(
                             imageVector = tab.unselectedIcon,
                             contentDescription = tab.title,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (liquidGlassEnabled) {
+                                Color.White.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     },
                     label = {
@@ -216,7 +249,12 @@ fun GlassTabBar(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = if (isSelected) palette.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = when {
+                                liquidGlassEnabled && isSelected -> Color.White
+                                liquidGlassEnabled -> Color.White.copy(alpha = 0.72f)
+                                isSelected -> palette.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 )
