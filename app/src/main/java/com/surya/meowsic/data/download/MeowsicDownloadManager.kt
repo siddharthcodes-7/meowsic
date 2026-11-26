@@ -391,20 +391,20 @@ object MeowsicDownloadManager {
     }
 
     /**
-     * Returns file:// Uri if downloads/${videoId}.audio exists and is non-empty, else null.
+     * Returns file:// Uri if downloads/${videoId}.audio exists and is > 16 KB (non-corrupt), else null.
      */
     fun getLocalAudioUri(videoId: String): Uri? {
         if (videoId.isBlank()) return null
         val indexed = _downloadedSongs.value.firstOrNull { it.id == videoId }
         if (indexed != null) {
             val file = File(indexed.localAudioPath)
-            if (file.exists() && file.length() > 0L) {
+            if (file.exists() && file.length() > 16_384L) {
                 return Uri.fromFile(file)
             }
         }
         val dir = downloadsDir ?: return null
         val fallbackFile = File(dir, "${safeId(videoId)}.audio")
-        return if (fallbackFile.exists() && fallbackFile.length() > 0L) {
+        return if (fallbackFile.exists() && fallbackFile.length() > 16_384L) {
             Uri.fromFile(fallbackFile)
         } else null
     }
