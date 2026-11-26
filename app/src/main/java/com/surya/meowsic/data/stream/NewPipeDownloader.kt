@@ -1,5 +1,6 @@
 package com.surya.meowsic.data.stream
 
+import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -10,12 +11,12 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Custom OkHttp-backed Downloader for NewPipe Extractor.
+ * Clean anonymous OkHttp-backed Downloader for NewPipe Extractor.
  *
  * Implements HTTP request execution with:
  * - 30-second connection and read/write timeouts.
  * - Automatic redirect following.
- * - Standard desktop browser User-Agent header injection for consistent API responses.
+ * - Standard browser User-Agent fallback without stale cookies.
  */
 class NewPipeDownloader(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -34,12 +35,17 @@ class NewPipeDownloader(
 
     @Throws(IOException::class)
     override fun execute(request: Request): Response {
-        val headersBuilder = okhttp3.Headers.Builder()
+        val headersBuilder = Headers.Builder()
 
         var hasUserAgent = false
         request.headers().forEach { (name, values) ->
             if (name.equals("User-Agent", ignoreCase = true)) {
                 hasUserAgent = true
+            }
+            if (name.equals("Cookie", ignoreCase = true) ||
+                name.equals("Authorization", ignoreCase = true)
+            ) {
+                return@forEach
             }
             values.forEach { value ->
                 headersBuilder.add(name, value)
@@ -51,22 +57,15 @@ class NewPipeDownloader(
         }
 
         val requestUrl = request.url().orEmpty()
-        val authCookie = com.surya.meowsic.data.auth.YouTubeAccountManager.accountState.value.cookie
-        if (authCookie.isNotBlank() && (requestUrl.contains("youtube.com") || requestUrl.contains("googlevideo.com"))) {
-            headersBuilder.add("Cookie", authCookie)
-        }
-
         val requestBody = request.dataToSend()?.toRequestBody(
             "application/octet-stream".toMediaTypeOrNull()
         )
+        val effectiveBody = if (request.httpMethod() == "GET" || request.httpMethod() == "HEAD") null else requestBody
 
         val okhttpRequest = okhttp3.Request.Builder()
-            .url(request.url())
+            .url(requestUrl)
             .headers(headersBuilder.build())
-            .method(
-                request.httpMethod(),
-                if (request.httpMethod() == "GET" || request.httpMethod() == "HEAD") null else requestBody
-            )
+            .method(request.httpMethod(), effectiveBody)
             .build()
 
         client.newCall(okhttpRequest).execute().use { response ->
