@@ -2,6 +2,7 @@ package com.surya.meowsic.service
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -10,11 +11,18 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.surya.meowsic.MainActivity
+import com.surya.meowsic.data.stream.YouTubeStreamResolver
 
 object PlaybackCallbacks {
     var onNext: (() -> Unit)? = null
@@ -39,7 +47,61 @@ class MusicService : MediaSessionService() {
             .setFallbackMaxPlaybackSpeed(1.0f)
             .build()
 
+        // Dynamically binds the exact per-URL User-Agent directly on DefaultHttpDataSource.Factory
+        // for http/https URIs while delegating local file:// URIs to DefaultDataSource.
+        val dynamicDataSourceFactory = DataSource.Factory {
+            object : DataSource {
+                private val transferListeners = mutableListOf<TransferListener>()
+                private var activeDelegate: DataSource? = null
+
+                override fun addTransferListener(transferListener: TransferListener) {
+                    transferListeners.add(transferListener)
+                    activeDelegate?.addTransferListener(transferListener)
+                }
+
+                override fun open(dataSpec: DataSpec): Long {
+                    val uriString = dataSpec.uri.toString()
+                    val delegate: DataSource = if (uriString.startsWith("http", ignoreCase = true)) {
+                        val ua = YouTubeStreamResolver.getUserAgentForUrl(uriString)
+                        DefaultHttpDataSource.Factory()
+                            .setAllowCrossProtocolRedirects(true)
+                            .setConnectTimeoutMs(15_000)
+                            .setReadTimeoutMs(20_000)
+                            .setUserAgent(ua)
+                            .createDataSource()
+                    } else {
+                        DefaultDataSource.Factory(this@MusicService).createDataSource()
+                    }
+                    transferListeners.forEach { delegate.addTransferListener(it) }
+                    activeDelegate = delegate
+                    return delegate.open(dataSpec)
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    return activeDelegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+                }
+
+                override fun getUri(): Uri? = activeDelegate?.uri
+
+                override fun getResponseHeaders(): Map<String, List<String>> {
+                    return activeDelegate?.responseHeaders ?: emptyMap()
+                }
+
+                override fun close() {
+                    try {
+                        activeDelegate?.close()
+                    } finally {
+                        activeDelegate = null
+                    }
+                }
+            }
+        }
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(dynamicDataSourceFactory)
+
         val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
