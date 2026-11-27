@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -100,6 +101,11 @@ import com.surya.meowsic.presentation.search.SearchViewModel
 import com.surya.meowsic.presentation.search.SongThumbnailImage
 import com.surya.meowsic.ui.components.ExpressivePullToRefreshIndicator
 import com.surya.meowsic.ui.glass.LocalAmbientPalette
+import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
+import com.surya.meowsic.ui.glass.MeowsicBackdropState
+import com.surya.meowsic.ui.glass.meowsicBackdropSource
+import com.surya.meowsic.ui.glass.meowsicLiquidGlass
+import com.surya.meowsic.ui.glass.rememberMeowsicBackdropState
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -158,6 +164,8 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val palette = LocalAmbientPalette.current
+    val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
+    val homeBackdrop = rememberMeowsicBackdropState()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
 
@@ -178,68 +186,82 @@ fun HomeScreen(
             .fillMaxSize()
             .background(Color(0xFF0B0E11))
     ) {
-        // Ambient Top Scrim Glow
+        // Sibling 1: Ambient Top Scrim + Scrolling Feed (captured into homeBackdrop when Liquid Glass is ON)
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(320.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            topGlowColor,
-                            Color(0xFF0B0E11).copy(alpha = 0.4f),
-                            Color.Transparent
+                .fillMaxSize()
+                .then(
+                    if (liquidGlassEnabled) {
+                        Modifier
+                            .background(Color(0xFF0B0E11))
+                            .meowsicBackdropSource(homeBackdrop)
+                    } else Modifier
+                )
+        ) {
+            // Ambient Top Scrim Glow
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(320.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                topGlowColor,
+                                Color(0xFF0B0E11).copy(alpha = 0.4f),
+                                Color.Transparent
+                            )
                         )
                     )
-                )
-        )
+            )
 
-        PullToRefreshBox(
-            state = pullRefreshState,
-            isRefreshing = isRefreshing,
-            onRefresh = {
-                homeViewModel.refreshHomeFeed(forceShowLoader = true, likedSongs = likedSongs)
-            },
-            indicator = {
-                ExpressivePullToRefreshIndicator(
-                    state = pullRefreshState,
-                    isRefreshing = isRefreshing,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = statusBarTop + 48.dp)
-                )
-            },
-            modifier = Modifier.fillMaxSize()
-        ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = statusBarTop + 8.dp,
-                    bottom = 188.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                // 1. MEOWSIC HEADER ROW: Avatar + "All" / "Mood" Expandable Chips + Refresh & Search Actions
-                item {
-                    MeowsicTopFilterBar(
-                        selectedMood = selectedMood,
-                        moodExpanded = moodChipsExpanded,
-                        moodOptions = homeViewModel.topBarMoods,
-                        accountAvatarUrl = accountState.avatarUrl.takeIf { accountState.isLoggedIn },
-                        onProfileClick = { showAccountDialog = true },
-                        onSelectAll = {
-                            moodChipsExpanded = false
-                            homeViewModel.selectMoodFilter(null)
-                        },
-                        onToggleMoodExpand = { moodChipsExpanded = !moodChipsExpanded },
-                        onSelectMood = { mood ->
-                            moodChipsExpanded = false
-                            homeViewModel.selectMoodFilter(mood)
-                        },
-                        onSettingsClick = { showSettingsScreen = true },
-                        onSearchClick = onNavigateToSearch
+            PullToRefreshBox(
+                state = pullRefreshState,
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    homeViewModel.refreshHomeFeed(forceShowLoader = true, likedSongs = likedSongs)
+                },
+                indicator = {
+                    ExpressivePullToRefreshIndicator(
+                        state = pullRefreshState,
+                        isRefreshing = isRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = statusBarTop + if (liquidGlassEnabled) 72.dp else 48.dp)
                     )
-                }
+                },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = statusBarTop + if (liquidGlassEnabled) 72.dp else 8.dp,
+                        bottom = 188.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                ) {
+                    // 1. MEOWSIC HEADER ROW (inline in LazyColumn when Liquid Glass is OFF; floating sibling when ON)
+                    if (!liquidGlassEnabled) {
+                        item {
+                            MeowsicTopFilterBar(
+                                selectedMood = selectedMood,
+                                moodExpanded = moodChipsExpanded,
+                                moodOptions = homeViewModel.topBarMoods,
+                                accountAvatarUrl = accountState.avatarUrl.takeIf { accountState.isLoggedIn },
+                                onProfileClick = { showAccountDialog = true },
+                                onSelectAll = {
+                                    moodChipsExpanded = false
+                                    homeViewModel.selectMoodFilter(null)
+                                },
+                                onToggleMoodExpand = { moodChipsExpanded = !moodChipsExpanded },
+                                onSelectMood = { mood ->
+                                    moodChipsExpanded = false
+                                    homeViewModel.selectMoodFilter(mood)
+                                },
+                                onSettingsClick = { showSettingsScreen = true },
+                                onSearchClick = onNavigateToSearch
+                            )
+                        }
+                    }
 
                 if (isLoading && quickPicks.isEmpty() && songMixes.isEmpty() && dynamicShelves.isEmpty()) {
                     item {
@@ -432,6 +454,38 @@ fun HomeScreen(
                 }
             }
         }
+        }
+
+        // Sibling 2: Floating Top Filter Bar (strictly outside homeBackdrop when Liquid Glass is ON)
+        if (liquidGlassEnabled) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 8.dp)
+            ) {
+                MeowsicTopFilterBar(
+                    selectedMood = selectedMood,
+                    moodExpanded = moodChipsExpanded,
+                    moodOptions = homeViewModel.topBarMoods,
+                    accountAvatarUrl = accountState.avatarUrl.takeIf { accountState.isLoggedIn },
+                    glassBackdrop = homeBackdrop,
+                    onProfileClick = { showAccountDialog = true },
+                    onSelectAll = {
+                        moodChipsExpanded = false
+                        homeViewModel.selectMoodFilter(null)
+                    },
+                    onToggleMoodExpand = { moodChipsExpanded = !moodChipsExpanded },
+                    onSelectMood = { mood ->
+                        moodChipsExpanded = false
+                        homeViewModel.selectMoodFilter(mood)
+                    },
+                    onSettingsClick = { showSettingsScreen = true },
+                    onSearchClick = onNavigateToSearch
+                )
+            }
+        }
 
         SnackbarHost(
             hostState = snackbarHostState,
@@ -587,6 +641,7 @@ private fun MeowsicTopFilterBar(
     moodExpanded: Boolean,
     moodOptions: List<String>,
     accountAvatarUrl: String? = null,
+    glassBackdrop: MeowsicBackdropState? = null,
     onProfileClick: () -> Unit = {},
     onSelectAll: () -> Unit,
     onToggleMoodExpand: () -> Unit,
@@ -595,6 +650,7 @@ private fun MeowsicTopFilterBar(
     onSearchClick: () -> Unit
 ) {
     val scrollState = rememberScrollState()
+    val useGlass = glassBackdrop != null && LocalMeowsicLiquidGlassEnabled.current
 
     Row(
         modifier = Modifier
@@ -605,9 +661,23 @@ private fun MeowsicTopFilterBar(
     ) {
         // Left Account Profile Avatar Circle — opens YouTube Login / Account dialog
         Surface(
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier
+                .size(42.dp)
+                .then(
+                    if (useGlass) {
+                        Modifier.meowsicLiquidGlass(
+                            backdropOverride = glassBackdrop,
+                            shape = CircleShape,
+                            cornerRadius = 21.dp,
+                            blurRadius = 8.dp,
+                            refractionHeight = 12.dp,
+                            refractionAmount = 12.dp,
+                            tintColor = Color(0xFF10141A).copy(alpha = 0.42f)
+                        )
+                    } else Modifier
+                ),
             shape = CircleShape,
-            color = Color(0xFF23292F),
+            color = if (useGlass) Color.Transparent else Color(0xFF23292F),
             onClick = onProfileClick
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -645,10 +715,27 @@ private fun MeowsicTopFilterBar(
             Surface(
                 onClick = onSelectAll,
                 shape = CircleShape,
-                color = if (allSelected) Color(0xFF8CD3FF) else Color(0xFF171C21),
-                border = BorderStroke(
+                color = if (useGlass) Color.Transparent else if (allSelected) Color(0xFF8CD3FF) else Color(0xFF171C21),
+                border = if (useGlass) null else BorderStroke(
                     width = 1.dp,
                     color = if (allSelected) Color(0xFF8CD3FF) else Color.White.copy(alpha = 0.22f)
+                ),
+                modifier = Modifier.then(
+                    if (useGlass) {
+                        Modifier.meowsicLiquidGlass(
+                            backdropOverride = glassBackdrop,
+                            shape = CircleShape,
+                            cornerRadius = 20.dp,
+                            blurRadius = 8.dp,
+                            refractionHeight = 12.dp,
+                            refractionAmount = 12.dp,
+                            tintColor = if (allSelected) {
+                                Color(0xFF8CD3FF).copy(alpha = 0.72f)
+                            } else {
+                                Color(0xFF10141A).copy(alpha = 0.42f)
+                            }
+                        )
+                    } else Modifier
                 )
             ) {
                 Text(
@@ -659,19 +746,37 @@ private fun MeowsicTopFilterBar(
                 )
             }
 
+            val moodActive = selectedMood != null || moodExpanded
             Surface(
                 onClick = onToggleMoodExpand,
                 shape = CircleShape,
-                color = if (selectedMood != null || moodExpanded) Color(0xFF8CD3FF) else Color(0xFF171C21),
-                border = BorderStroke(
+                color = if (useGlass) Color.Transparent else if (moodActive) Color(0xFF8CD3FF) else Color(0xFF171C21),
+                border = if (useGlass) null else BorderStroke(
                     width = 1.dp,
-                    color = if (selectedMood != null || moodExpanded) Color(0xFF8CD3FF) else Color.White.copy(alpha = 0.22f)
+                    color = if (moodActive) Color(0xFF8CD3FF) else Color.White.copy(alpha = 0.22f)
+                ),
+                modifier = Modifier.then(
+                    if (useGlass) {
+                        Modifier.meowsicLiquidGlass(
+                            backdropOverride = glassBackdrop,
+                            shape = CircleShape,
+                            cornerRadius = 20.dp,
+                            blurRadius = 8.dp,
+                            refractionHeight = 12.dp,
+                            refractionAmount = 12.dp,
+                            tintColor = if (moodActive) {
+                                Color(0xFF8CD3FF).copy(alpha = 0.72f)
+                            } else {
+                                Color(0xFF10141A).copy(alpha = 0.42f)
+                            }
+                        )
+                    } else Modifier
                 )
             ) {
                 Text(
                     text = selectedMood ?: "Mood",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (selectedMood != null || moodExpanded) Color(0xFF071E2E) else Color.White,
+                    color = if (moodActive) Color(0xFF071E2E) else Color.White,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
                 )
             }
@@ -683,8 +788,25 @@ private fun MeowsicTopFilterBar(
                         Surface(
                             onClick = { onSelectMood(mood) },
                             shape = CircleShape,
-                            color = if (isMoodActive) Color(0xFF8CD3FF) else Color(0xFF1E252B),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                            color = if (useGlass) Color.Transparent else if (isMoodActive) Color(0xFF8CD3FF) else Color(0xFF1E252B),
+                            border = if (useGlass) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.then(
+                                if (useGlass) {
+                                    Modifier.meowsicLiquidGlass(
+                                        backdropOverride = glassBackdrop,
+                                        shape = CircleShape,
+                                        cornerRadius = 18.dp,
+                                        blurRadius = 8.dp,
+                                        refractionHeight = 10.dp,
+                                        refractionAmount = 10.dp,
+                                        tintColor = if (isMoodActive) {
+                                            Color(0xFF8CD3FF).copy(alpha = 0.72f)
+                                        } else {
+                                            Color(0xFF10141A).copy(alpha = 0.42f)
+                                        }
+                                    )
+                                } else Modifier
+                            )
                         ) {
                             Text(
                                 text = mood,
@@ -703,8 +825,21 @@ private fun MeowsicTopFilterBar(
         // Right Pill Container: Settings Gear + Search Icon side-by-side
         Surface(
             shape = CircleShape,
-            color = Color(0xFF171C21),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+            color = if (useGlass) Color.Transparent else Color(0xFF171C21),
+            border = if (useGlass) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+            modifier = Modifier.then(
+                if (useGlass) {
+                    Modifier.meowsicLiquidGlass(
+                        backdropOverride = glassBackdrop,
+                        shape = CircleShape,
+                        cornerRadius = 22.dp,
+                        blurRadius = 8.dp,
+                        refractionHeight = 14.dp,
+                        refractionAmount = 14.dp,
+                        tintColor = Color(0xFF10141A).copy(alpha = 0.42f)
+                    )
+                } else Modifier
+            )
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 4.dp),
