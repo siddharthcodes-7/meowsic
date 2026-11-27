@@ -1,5 +1,6 @@
 package com.surya.meowsic.presentation.home
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
@@ -70,8 +72,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -86,6 +90,7 @@ import com.surya.meowsic.data.import.YouTubeImportProgress
 import com.surya.meowsic.data.import.YouTubePlaylistImporter
 import com.surya.meowsic.presentation.search.SearchViewModel
 import com.surya.meowsic.presentation.search.SleepTimerUiState
+import com.surya.meowsic.ui.glass.MeowsicGlassPreferences
 import kotlinx.coroutines.launch
 
 /**
@@ -287,6 +292,9 @@ fun MeowsicSettingScreen(
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val sleepTimerState by searchViewModel.sleepTimerState.collectAsState()
+    val liquidGlassEnabled by MeowsicGlassPreferences.enabled.collectAsState()
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
 
     BackHandler(onBack = onBack)
 
@@ -329,6 +337,17 @@ fun MeowsicSettingScreen(
 
             item {
                 Spacer(modifier = Modifier.height(12.dp))
+                LiquidGlassAppearanceCard(
+                    enabled = liquidGlassEnabled,
+                    onToggle = { newValue ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        MeowsicGlassPreferences.setEnabled(context, newValue)
+                    }
+                )
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
                 SleepTimerCard(
                     sleepTimerState = sleepTimerState,
                     onStartTimer = { mins -> searchViewModel.startSleepTimer(mins) },
@@ -347,6 +366,85 @@ fun MeowsicSettingScreen(
                 Spacer(modifier = Modifier.height(16.dp))
                 YouTubePlaylistImportCard()
             }
+        }
+    }
+}
+
+@Composable
+private fun LiquidGlassAppearanceCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val subtitle = remember {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                "Real-time GPU glass refraction across bars, player & buttons"
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                "Hardware frosted glass across bars, player & buttons"
+            else ->
+                "Translucent glass surfaces (full refraction requires Android 13+)"
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .clickable { onToggle(!enabled) },
+        shape = RoundedCornerShape(24.dp),
+        color = Color(0xFF161618),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) Color(0xFF8CD3FF).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier.size(44.dp),
+                shape = CircleShape,
+                color = if (enabled) Color(0xFF1C3345) else Color(0xFF23292F)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "Liquid Glass",
+                        tint = if (enabled) Color(0xFF8CD3FF) else Color(0xFFD5DEE7),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Liquid Glass",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    ),
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.68f)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle
+            )
         }
     }
 }
