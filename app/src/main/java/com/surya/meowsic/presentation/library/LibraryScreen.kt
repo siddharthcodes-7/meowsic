@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -79,6 +80,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.surya.meowsic.data.local.model.PlaylistWithCount
 import com.surya.meowsic.presentation.search.SearchViewModel
+import com.surya.meowsic.ui.glass.LocalAmbientPalette
+import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
+import com.surya.meowsic.ui.glass.meowsicBackdropSource
+import com.surya.meowsic.ui.glass.meowsicLiquidGlass
+import com.surya.meowsic.ui.glass.rememberMeowsicBackdropState
 import kotlinx.coroutines.launch
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -160,104 +166,153 @@ fun LibraryScreen(
             )
         }
         else -> {
+            val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
+            val palette = LocalAmbientPalette.current
+            val libraryBgBackdrop = rememberMeowsicBackdropState()
+            val libraryListBackdrop = rememberMeowsicBackdropState()
+
             Box(modifier = Modifier.fillMaxSize()) {
+                // Sibling 0: Ambient background source for banner cards inside LazyColumn when Liquid Glass is ON
+                if (liquidGlassEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0E0918))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        palette.surfaceContainerHigh,
+                                        MaterialTheme.colorScheme.background,
+                                        Color(0xFF0E0918)
+                                    )
+                                )
+                            )
+                            .meowsicBackdropSource(libraryBgBackdrop)
+                    )
+                }
+
+                // Sibling 1: Scrolling playlists list (captures list artwork into libraryListBackdrop when ON)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = statusBarTop + 12.dp),
+                        .then(
+                            if (liquidGlassEnabled) {
+                                Modifier.meowsicBackdropSource(libraryListBackdrop)
+                            } else {
+                                Modifier.padding(top = statusBarTop + 12.dp)
+                            }
+                        ),
                     contentPadding = PaddingValues(
+                        top = if (liquidGlassEnabled) statusBarTop + 82.dp else 0.dp,
                         start = 16.dp,
                         end = 16.dp,
                         bottom = 184.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Header with New Playlist button
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Library",
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-
+                    // Header inline when Liquid Glass is OFF; floating sibling when ON
+                    if (!liquidGlassEnabled) {
+                        item {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    onClick = { showTogether = true },
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.08f),
-                                    modifier = Modifier.size(44.dp)
+                                Text(
+                                    text = "Library",
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Groups,
-                                            contentDescription = "Listen Together",
-                                            tint = MaterialTheme.colorScheme.onBackground,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        if (togetherState.inRoom) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomEnd)
-                                                    .offset(x = 1.dp, y = 1.dp)
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF0F0F13)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
+                                    Surface(
+                                        onClick = { showTogether = true },
+                                        shape = CircleShape,
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Groups,
+                                                contentDescription = "Listen Together",
+                                                tint = MaterialTheme.colorScheme.onBackground,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                            if (togetherState.inRoom) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(7.dp)
+                                                        .align(Alignment.BottomEnd)
+                                                        .offset(x = 1.dp, y = 1.dp)
+                                                        .size(10.dp)
                                                         .clip(CircleShape)
-                                                        .background(Color(0xFF4CAF50))
-                                                )
+                                                        .background(Color(0xFF0F0F13)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFF4CAF50))
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                Spacer(modifier = Modifier.width(10.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
 
-                                ExtendedFloatingActionButton(
-                                    onClick = { showCreateDialog = true },
-                                    shape = CircleShape,
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Create Playlist")
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("New Playlist", fontWeight = FontWeight.Bold)
+                                    ExtendedFloatingActionButton(
+                                        onClick = { showCreateDialog = true },
+                                        shape = CircleShape,
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "Create Playlist")
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("New Playlist", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Liked Songs Pinned Expressive Banner Card
+                    // Liked Songs Pinned Expressive Banner Card (uses Sibling 0 libraryBgBackdrop)
                     item {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(
+                                    if (liquidGlassEnabled) {
+                                        Modifier.meowsicLiquidGlass(
+                                            backdropOverride = libraryBgBackdrop,
+                                            shape = RoundedCornerShape(28.dp),
+                                            cornerRadius = 28.dp,
+                                            blurRadius = 10.dp,
+                                            refractionHeight = 18.dp,
+                                            refractionAmount = 18.dp,
+                                            tintColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f)
+                                        )
+                                    } else Modifier
+                                )
                                 .clip(RoundedCornerShape(28.dp))
                                 .clickable { showLikedSongs = true },
                             shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
+                            color = if (liquidGlassEnabled) Color.Transparent else MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.secondaryContainer,
-                                                MaterialTheme.colorScheme.primaryContainer
+                                    .then(
+                                        if (liquidGlassEnabled) Modifier else Modifier.background(
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    MaterialTheme.colorScheme.secondaryContainer,
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                )
                                             )
                                         )
                                     )
@@ -283,19 +338,23 @@ fun LibraryScreen(
                                     Text(
                                         text = "Liked Songs",
                                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        color = if (liquidGlassEnabled) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                     Text(
                                         text = "$likedCount favorite tracks",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                        color = if (liquidGlassEnabled) {
+                                            Color.White.copy(alpha = 0.84f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                        }
                                     )
                                 }
                             }
                         }
                     }
 
-                    // Downloaded Songs Pinned Expressive Banner Card
+                    // Downloaded Songs Pinned Expressive Banner Card (uses Sibling 0 libraryBgBackdrop)
                     item {
                         val totalBytes = remember(downloadedSongs) { downloadedSongs.sumOf { it.fileSizeBytes } }
                         val activeDownloadsCount = remember(downloadStates) {
@@ -315,19 +374,34 @@ fun LibraryScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(
+                                    if (liquidGlassEnabled) {
+                                        Modifier.meowsicLiquidGlass(
+                                            backdropOverride = libraryBgBackdrop,
+                                            shape = RoundedCornerShape(24.dp),
+                                            cornerRadius = 24.dp,
+                                            blurRadius = 10.dp,
+                                            refractionHeight = 18.dp,
+                                            refractionAmount = 18.dp,
+                                            tintColor = Color(0xFF0E2927).copy(alpha = 0.50f)
+                                        )
+                                    } else Modifier
+                                )
                                 .clip(RoundedCornerShape(24.dp))
                                 .clickable { showDownloadedSongs = true },
                             shape = RoundedCornerShape(24.dp),
-                            color = Color(0xFF102A28)
+                            color = if (liquidGlassEnabled) Color.Transparent else Color(0xFF102A28)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                Color(0xFF0E2927),
-                                                Color(0xFF173A36)
+                                    .then(
+                                        if (liquidGlassEnabled) Modifier else Modifier.background(
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    Color(0xFF0E2927),
+                                                    Color(0xFF173A36)
+                                                )
                                             )
                                         )
                                     )
@@ -442,6 +516,118 @@ fun LibraryScreen(
                                     }
                                 }
                             )
+                        }
+                    }
+                }
+
+                // Sibling 2: Floating Top Header (Library + Groups + New Playlist) when Liquid Glass is ON
+                if (liquidGlassEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF0E0918).copy(alpha = 0.72f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Library",
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    onClick = { showTogether = true },
+                                    shape = CircleShape,
+                                    color = Color.Transparent,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .meowsicLiquidGlass(
+                                            backdropOverride = libraryListBackdrop,
+                                            shape = CircleShape,
+                                            cornerRadius = 22.dp,
+                                            blurRadius = 8.dp,
+                                            refractionHeight = 14.dp,
+                                            refractionAmount = 14.dp,
+                                            tintColor = Color(0xFF0C0C10).copy(alpha = 0.40f)
+                                        )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Groups,
+                                            contentDescription = "Listen Together",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        if (togetherState.inRoom) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .offset(x = 1.dp, y = 1.dp)
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF0F0F13)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF4CAF50))
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Surface(
+                                    onClick = { showCreateDialog = true },
+                                    shape = CircleShape,
+                                    color = Color.Transparent,
+                                    modifier = Modifier.meowsicLiquidGlass(
+                                        backdropOverride = libraryListBackdrop,
+                                        shape = CircleShape,
+                                        cornerRadius = 28.dp,
+                                        blurRadius = 8.dp,
+                                        refractionHeight = 16.dp,
+                                        refractionAmount = 16.dp,
+                                        tintColor = palette.primary.copy(alpha = 0.34f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Create Playlist",
+                                            tint = Color.White
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "New Playlist",
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
