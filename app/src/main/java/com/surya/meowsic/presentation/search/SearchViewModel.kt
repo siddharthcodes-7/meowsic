@@ -2,9 +2,11 @@ package com.surya.meowsic.presentation.search
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +15,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -20,6 +24,8 @@ import com.surya.meowsic.data.cache.MeowsicCacheManager
 import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.data.download.DownloadedSong
 import com.surya.meowsic.data.download.MeowsicDownloadManager
+import com.surya.meowsic.data.search.BrowseCategory
+import com.surya.meowsic.data.search.MeowsicBrowseCategories
 import com.surya.meowsic.data.together.MeowsicTogetherEngine
 import com.surya.meowsic.data.together.RemoteSyncCommand
 import com.surya.meowsic.data.together.TrackInfo
@@ -45,6 +51,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -137,6 +145,12 @@ class SearchViewModel(
 
     private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
     val searchSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
+    val textSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
+
+    private val _recentSearchSongs = MutableStateFlow<List<Song>>(emptyList())
+    val recentSearchSongs: StateFlow<List<Song>> = _recentSearchSongs.asStateFlow()
+
+    val browseCategories: StateFlow<List<BrowseCategory>> = MeowsicBrowseCategories.categories
 
     private val _searchFilterMode = MutableStateFlow(SearchFilterMode.MUSIC)
     val searchFilterMode: StateFlow<SearchFilterMode> = _searchFilterMode.asStateFlow()
@@ -339,22 +353,42 @@ class SearchViewModel(
             }
         }
 
+        @OptIn(UnstableApi::class)
         override fun onPlayerError(error: PlaybackException) {
-            Log.e(TAG, "Media playback error: ${error.errorCodeName}", error)
+            Log.e(
+                "MeowsicPlayer",
+                "Player error code=${error.errorCodeName} msg=${error.message} cause=${error.cause}",
+                error
+            )
             _isResolving.value = false
             _isBuffering.value = false
             _isPlaying.value = false
 
             val failedSong = _currentSong.value
-            if (failedSong != null && !hasRetriedCurrentSong) {
+            val isRetryableSourceError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+
+            if (failedSong != null && !hasRetriedCurrentSong && isRetryableSourceError) {
                 hasRetriedCurrentSong = true
-                Log.w(TAG, "Stream playback failed. Invalidating cache and retrying extraction for: ${failedSong.title}")
-                YouTubeStreamResolver.invalidate(failedSong.id)
-                playSong(failedSong, isRetry = true)
+                Log.w("MeowsicPlayer", "Retrying playback with fallback resolver for: ${failedSong.title}")
+                YouTubeStreamResolver.invalidateCache(failedSong.id)
+                playSong(failedSong, isRetry = true, forceFallback = true)
                 return
             }
 
-            _errorMessage.value = "Playback failed: ${error.localizedMessage ?: error.message}"
+            val httpStatus = generateSequence(error.cause) { it.cause }
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()
+                ?.responseCode
+
+            _errorMessage.value = if (httpStatus != null) {
+                "Playback failed (HTTP $httpStatus)"
+            } else {
+                "Playback failed (${error.errorCodeName})"
+            }
         }
     }
 
@@ -362,6 +396,11 @@ class SearchViewModel(
         YouTubeStreamResolver.initialize()
         MeowsicDownloadManager.init(application)
         MeowsicTogetherEngine.initialize(application)
+        MeowsicBrowseCategories.initializeFromCache(application)
+        viewModelScope.launch(Dispatchers.IO) {
+            MeowsicBrowseCategories.loadCategoriesIfNeeded(application)
+        }
+        _recentSearchSongs.value = loadRecentSearchSongsFromPrefs()
         setupTogetherSyncBridge()
         PlaybackCallbacks.onNext = { playNext(auto = true) }
         PlaybackCallbacks.onPrevious = { playPrevious() }
@@ -470,38 +509,107 @@ class SearchViewModel(
         suggestionJob?.cancel()
 
         val trimmed = query.trim()
-        if (trimmed.length < 2) {
+        if (trimmed.isEmpty()) {
+            searchJob?.cancel()
+            _searchResults.value = emptyList()
+            _isSearching.value = false
+            _errorMessage.value = null
             _liveSongSuggestions.value = emptyList()
             _searchSuggestions.value = emptyList()
             return
         }
 
         suggestionJob = viewModelScope.launch {
-            delay(300L)
+            delay(250L)
             coroutineScope {
                 val songsDeferred = async(Dispatchers.IO) {
-                    runCatching {
-                        searchWithNewPipe(trimmed).take(6)
-                    }.getOrDefault(emptyList())
+                    if (trimmed.length >= 2) {
+                        runCatching {
+                            searchWithNewPipe(trimmed).take(8)
+                        }.getOrDefault(emptyList())
+                    } else emptyList()
                 }
                 val textDeferred = async(Dispatchers.IO) {
                     runCatching {
-                        ServiceList.YouTube.suggestionExtractor
-                            .suggestionList(trimmed)
-                            .orEmpty()
-                            .filter { s ->
-                                val lower = s.lowercase()
-                                !lower.contains("breaking news") &&
-                                    !lower.contains("live news") &&
-                                    !lower.contains("news today")
-                            }
-                            .take(4)
+                        MeowsicBrowseCategories.fetchSearchSuggestions(trimmed)
                     }.getOrDefault(emptyList())
                 }
 
                 _liveSongSuggestions.value = songsDeferred.await()
                 _searchSuggestions.value = textDeferred.await()
             }
+        }
+    }
+
+    fun selectBrowseCategory(category: BrowseCategory) {
+        suggestionJob?.cancel()
+        _liveSongSuggestions.value = emptyList()
+        _searchSuggestions.value = emptyList()
+        _searchQuery.value = category.title
+        searchYouTube(category.searchQuery)
+    }
+
+    fun removeRecentSong(songId: String) {
+        val updated = _recentSearchSongs.value.filterNot { it.id == songId }
+        _recentSearchSongs.value = updated
+        saveRecentSearchSongsToPrefs(updated)
+    }
+
+    fun clearRecents() {
+        _recentSearchSongs.value = emptyList()
+        saveRecentSearchSongsToPrefs(emptyList())
+    }
+
+    private fun recordRecentSearchSongInternal(song: Song) {
+        val cleanSong = song.copy(
+            thumbnailUrl = upgradeToHighResArtwork(song.thumbnailUrl, song.id)
+        )
+        val updated = (listOf(cleanSong) + _recentSearchSongs.value.filterNot { it.id == cleanSong.id })
+            .take(6)
+        _recentSearchSongs.value = updated
+        saveRecentSearchSongsToPrefs(updated)
+    }
+
+    private fun loadRecentSearchSongsFromPrefs(): List<Song> {
+        return runCatching {
+            val prefs = getApplication<Application>().getSharedPreferences("meowsic_recent_search_songs", Context.MODE_PRIVATE)
+            val raw = prefs.getString("recent_songs_json", null) ?: return emptyList()
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    if (id.isBlank()) continue
+                    add(
+                        Song(
+                            id = id,
+                            title = obj.optString("title", "Unknown"),
+                            artist = obj.optString("artist", "Unknown"),
+                            thumbnailUrl = obj.optString("thumbnailUrl", ""),
+                            duration = obj.optString("duration", "")
+                        )
+                    )
+                }
+            }.take(6)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveRecentSearchSongsToPrefs(songs: List<Song>) {
+        runCatching {
+            val prefs = getApplication<Application>().getSharedPreferences("meowsic_recent_search_songs", Context.MODE_PRIVATE)
+            val arr = JSONArray()
+            songs.take(6).forEach { song ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", song.id)
+                        put("title", song.title)
+                        put("artist", song.artist)
+                        put("thumbnailUrl", song.thumbnailUrl)
+                        put("duration", song.duration)
+                    }
+                )
+            }
+            prefs.edit().putString("recent_songs_json", arr.toString()).apply()
         }
     }
 
@@ -720,7 +828,12 @@ class SearchViewModel(
         }
     }
 
-    fun playSong(song: Song, playlist: List<Song>? = null, isRetry: Boolean = false) {
+    fun playSong(
+        song: Song,
+        playlist: List<Song>? = null,
+        isRetry: Boolean = false,
+        forceFallback: Boolean = false
+    ) {
         if (song.id.startsWith(MeowsicTogetherEngine.GUEST_CMD_PREFIX) ||
             song.id.equals("cmd", ignoreCase = true) ||
             (song.title.equals("cmd", ignoreCase = true) && song.artist.equals("meowsic", ignoreCase = true))
@@ -795,6 +908,10 @@ class SearchViewModel(
             currentIndex = _currentIndex.value
         )
 
+        if (_searchQuery.value.isNotBlank() || _recentSearchSongs.value.any { it.id == highResSong.id }) {
+            recordRecentSearchSongInternal(highResSong)
+        }
+
         if (MeowsicTogetherEngine.isHostInRoom() && !isApplyingRemoteSync) {
             lastBroadcastTrackId = highResSong.id
             val upcomingQueue = _queue.value.drop(_currentIndex.value + 1).take(50).filterNot {
@@ -825,7 +942,9 @@ class SearchViewModel(
 
         val job = viewModelScope.launch(Dispatchers.Main) {
             MeowsicDownloadManager.init(getApplication())
-            val localUri = MeowsicDownloadManager.getLocalAudioUri(highResSong.id)
+            val localUri = if (!forceFallback) {
+                MeowsicDownloadManager.getLocalAudioUri(highResSong.id)
+            } else null
             val localThumbUri = MeowsicDownloadManager.getLocalArtworkUri(highResSong.id)
             val displaySong = if (localThumbUri != null) {
                 highResSong.copy(thumbnailUrl = localThumbUri.toString())
@@ -840,6 +959,7 @@ class SearchViewModel(
             _duration.value = 0L
 
             try {
+                var resolvedAudioUrlString: String? = null
                 val resolvedAudioUri: Uri = if (localUri != null) {
                     Log.d(TAG, "Playing offline downloaded song directly from local URI: $localUri")
                     localUri
@@ -847,7 +967,8 @@ class SearchViewModel(
                     val audioUrl = withContext(Dispatchers.IO) {
                         YouTubeStreamResolver.resolveAudioUrl(
                             videoIdOrUrl = displaySong.id,
-                            forceRefresh = isRetry
+                            forceRefresh = isRetry,
+                            forceFallback = forceFallback
                         )
                     }
 
@@ -855,6 +976,7 @@ class SearchViewModel(
                         throw IllegalStateException("Unable to extract playable audio stream for ${displaySong.title}")
                     }
 
+                    resolvedAudioUrlString = audioUrl
                     Log.d(TAG, "Extracted audio stream URL successfully. Preparing MediaController.")
                     Uri.parse(audioUrl)
                 }
@@ -866,11 +988,16 @@ class SearchViewModel(
                     .setArtworkUri(effectiveArtworkUri)
                     .build()
 
-                val mediaItem = MediaItem.Builder()
+                val mediaItemBuilder = MediaItem.Builder()
                     .setUri(resolvedAudioUri)
                     .setMediaId(displaySong.id)
                     .setMediaMetadata(metadata)
-                    .build()
+                if (resolvedAudioUrlString != null) {
+                    YouTubeStreamResolver.getMimeTypeForUrl(resolvedAudioUrlString)?.let { mime ->
+                        mediaItemBuilder.setMimeType(mime)
+                    }
+                }
+                val mediaItem = mediaItemBuilder.build()
 
                 val activePlayer = withContext(Dispatchers.Main) {
                     player ?: controllerDeferred.await()
