@@ -72,14 +72,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MeowsicTheme {
-                MeoMusicApp()
+                MeowsicApp()
             }
         }
     }
 }
 
 @Composable
-fun MeoMusicApp(
+fun MeowsicApp(
     searchViewModel: SearchViewModel = viewModel()
 ) {
     val context = LocalContext.current

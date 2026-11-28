@@ -8,7 +8,7 @@ import java.util.zip.GZIPOutputStream
 
 /**
  * Meowsic Play Together / Listen Together Protocol:
- * High-performance pure-Kotlin Protobuf v3 wire codec matching open metroserver wire format.
+ * High-performance pure-Kotlin Protobuf v3 wire codec for Meowsic Listen Together rooms.
  * Zero external dependencies.
  */
 

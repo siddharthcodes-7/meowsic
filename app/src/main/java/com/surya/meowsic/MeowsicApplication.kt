@@ -9,7 +9,7 @@ import coil.request.CachePolicy
 import com.surya.meowsic.data.stream.YouTubeStreamResolver
 import okhttp3.OkHttpClient
 
-class MeowMusicApplication : Application(), ImageLoaderFactory {
+class MeowsicApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
