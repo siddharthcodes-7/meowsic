@@ -3,6 +3,7 @@ package com.surya.meowsic.presentation.player
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -51,6 +52,8 @@ import com.surya.meowsic.presentation.search.SearchViewModel
 import com.surya.meowsic.presentation.search.SongThumbnailImage
 import com.surya.meowsic.ui.glass.AutoScrollingText
 import com.surya.meowsic.ui.glass.LocalAmbientPalette
+import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
+import com.surya.meowsic.ui.glass.meowsicLiquidGlass
 
 private val MiniPlayerHeight = 64.dp
 
@@ -71,6 +74,7 @@ fun MiniPlayer(
     val currentSong = song ?: return
     val palette = LocalAmbientPalette.current
     val haptic = LocalHapticFeedback.current
+    val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
 
     val isPreparingPlayback = isResolving || isBuffering
     val controlsEnabled = !isResolving
@@ -104,11 +108,29 @@ fun MiniPlayer(
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var verticalDrag by remember { mutableFloatStateOf(0f) }
 
+    val pillShape = if (liquidGlassEnabled) RoundedCornerShape(28.dp) else RoundedCornerShape(32.dp)
+    val resolvedTextColor = if (liquidGlassEnabled) Color.White else contentTextColor
+    val glassCircleBg = Color.White.copy(alpha = 0.14f)
+    val glassCircleBorder = Color.White.copy(alpha = 0.26f)
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .height(MiniPlayerHeight)
-            .clip(RoundedCornerShape(32.dp))
+            .then(
+                if (liquidGlassEnabled) {
+                    Modifier.meowsicLiquidGlass(
+                        shape = pillShape,
+                        cornerRadius = 28.dp,
+                        blurRadius = 8.dp,
+                        refractionHeight = 20.dp,
+                        refractionAmount = 20.dp,
+                        chromaticAberration = true,
+                        tintColor = Color(0xFF0B0B10).copy(alpha = 0.42f)
+                    )
+                } else Modifier
+            )
+            .clip(pillShape)
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onOpenFullScreen()
@@ -146,15 +168,15 @@ fun MiniPlayer(
                     verticalDrag += dragAmount
                 }
             },
-        shape = RoundedCornerShape(32.dp),
-        color = containerBg,
+        shape = pillShape,
+        color = if (liquidGlassEnabled) Color.Transparent else containerBg,
         tonalElevation = 0.dp,
-        shadowElevation = 10.dp
+        shadowElevation = if (liquidGlassEnabled) 0.dp else 10.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(containerBg)
+                .then(if (liquidGlassEnabled) Modifier else Modifier.background(containerBg))
                 .padding(start = 10.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -170,7 +192,7 @@ fun MiniPlayer(
                             thumbnailUrl = currentSong.thumbnailUrl,
                             videoId = currentSong.id,
                             contentDescription = currentSong.title,
-                            iconTint = contentTextColor,
+                            iconTint = resolvedTextColor,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -179,7 +201,7 @@ fun MiniPlayer(
                     CircularProgressIndicator(
                         modifier = Modifier.size(44.dp),
                         strokeWidth = 2.dp,
-                        color = playButtonBg
+                        color = if (liquidGlassEnabled) Color.White else playButtonBg
                     )
                 }
             }
@@ -203,12 +225,12 @@ fun MiniPlayer(
                 AutoScrollingText(
                     text = if (isResolving) "Preparing playback…" else currentSong.title,
                     style = titleStyle,
-                    color = contentTextColor
+                    color = resolvedTextColor
                 )
                 AutoScrollingText(
                     text = if (isResolving) "Loading audio…" else currentSong.artist,
                     style = artistStyle,
-                    color = contentTextColor.copy(alpha = 0.72f)
+                    color = resolvedTextColor.copy(alpha = if (liquidGlassEnabled) 0.78f else 0.72f)
                 )
             }
 
@@ -219,7 +241,10 @@ fun MiniPlayer(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(playButtonIcon)
+                    .background(if (liquidGlassEnabled) glassCircleBg else playButtonIcon)
+                    .then(
+                        if (liquidGlassEnabled) Modifier.border(1.dp, glassCircleBorder, CircleShape) else Modifier
+                    )
                     .clickable(
                         interactionSource = previousInteraction,
                         indication = miniPlayerIndication,
@@ -233,7 +258,7 @@ fun MiniPlayer(
                 Icon(
                     imageVector = Icons.Rounded.SkipPrevious,
                     contentDescription = "Previous",
-                    tint = playButtonBg,
+                    tint = if (liquidGlassEnabled) Color.White else playButtonBg,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -245,7 +270,10 @@ fun MiniPlayer(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(playButtonBg)
+                    .background(if (liquidGlassEnabled) Color.White.copy(alpha = 0.22f) else playButtonBg)
+                    .then(
+                        if (liquidGlassEnabled) Modifier.border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape) else Modifier
+                    )
                     .clickable(
                         interactionSource = playPauseInteraction,
                         indication = miniPlayerIndication,
@@ -259,7 +287,7 @@ fun MiniPlayer(
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = playButtonIcon,
+                    tint = if (liquidGlassEnabled) Color.White else playButtonIcon,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -271,7 +299,10 @@ fun MiniPlayer(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(playButtonIcon)
+                    .background(if (liquidGlassEnabled) glassCircleBg else playButtonIcon)
+                    .then(
+                        if (liquidGlassEnabled) Modifier.border(1.dp, glassCircleBorder, CircleShape) else Modifier
+                    )
                     .clickable(
                         interactionSource = nextInteraction,
                         indication = miniPlayerIndication,
@@ -285,7 +316,7 @@ fun MiniPlayer(
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = "Next",
-                    tint = playButtonBg,
+                    tint = if (liquidGlassEnabled) Color.White else playButtonBg,
                     modifier = Modifier.size(22.dp)
                 )
             }
