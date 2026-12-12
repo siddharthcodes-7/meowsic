@@ -7,66 +7,36 @@ import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Rect
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -76,33 +46,115 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.math.max
 
+internal data class MeowsicCropTransform(
+    val scale: Float,
+    val translateX: Float,
+    val translateY: Float
+)
+
 /**
- * Built-In Pinch-to-Zoom & Pan Square Photo Cropper:
- * Full-screen dark Material 3 dialog for framing playlist covers.
- * Uses ImageDecoder on API 28+ (with software bitmap allocation and automatic EXIF orientation)
- * with robust stream-safe BitmapFactory fallback.
+ * Pure geometry transform shared by BOTH the live Canvas preview and the 800x800 JPEG exporter.
+ * Fits the shorter image side edge-to-edge at `scale = 1.0f` and centers the full uncropped bitmap.
+ */
+internal fun computeMeowsicCropTransform(
+    srcWidth: Int,
+    srcHeight: Int,
+    targetBoxPx: Float,
+    previewBoxPx: Float,
+    scale: Float,
+    offset: Offset
+): MeowsicCropTransform {
+    val safeSrcW = srcWidth.coerceAtLeast(1)
+    val safeSrcH = srcHeight.coerceAtLeast(1)
+    val safePreviewPx = previewBoxPx.coerceAtLeast(1f)
+    val baseScalePreview = max(safePreviewPx / safeSrcW.toFloat(), safePreviewPx / safeSrcH.toFloat())
+    val ratioToTarget = targetBoxPx / safePreviewPx
+    val totalScale = baseScalePreview * scale * ratioToTarget
+    return MeowsicCropTransform(
+        scale = totalScale,
+        translateX = targetBoxPx / 2f + offset.x * ratioToTarget,
+        translateY = targetBoxPx / 2f + offset.y * ratioToTarget
+    )
+}
+
+/**
+ * Shared transform matrix used by BOTH the live Canvas preview and the 800x800 JPEG exporter.
+ * Draws the FULL uncropped source bitmap (never pre-clipped by Compose Image).
+ */
+private fun buildMeowsicCropMatrix(
+    srcWidth: Int,
+    srcHeight: Int,
+    targetBoxPx: Float,
+    previewBoxPx: Float,
+    scale: Float,
+    offset: Offset
+): Matrix {
+    val transform = computeMeowsicCropTransform(
+        srcWidth = srcWidth,
+        srcHeight = srcHeight,
+        targetBoxPx = targetBoxPx,
+        previewBoxPx = previewBoxPx,
+        scale = scale,
+        offset = offset
+    )
+    return Matrix().apply {
+        postTranslate(-srcWidth / 2f, -srcHeight / 2f)
+        postScale(transform.scale, transform.scale)
+        postTranslate(transform.translateX, transform.translateY)
+    }
+}
+
+internal fun clampMeowsicCropOffset(
+    raw: Offset,
+    srcWidth: Int,
+    srcHeight: Int,
+    boxPx: Float,
+    scale: Float
+): Offset {
+    if (boxPx <= 0f || srcWidth <= 0 || srcHeight <= 0) return Offset.Zero
+    val baseScale = max(boxPx / srcWidth.toFloat(), boxPx / srcHeight.toFloat())
+    val renderedW = srcWidth * baseScale * scale
+    val renderedH = srcHeight * baseScale * scale
+    val maxX = ((renderedW - boxPx) / 2f).coerceAtLeast(0f)
+    val maxY = ((renderedH - boxPx) / 2f).coerceAtLeast(0f)
+    return Offset(
+        x = raw.x.coerceIn(-maxX, maxX),
+        y = raw.y.coerceIn(-maxY, maxY)
+    )
+}
+
+/**
+ * Centered 1:1 WYSIWYG Playlist Cover Cropper drawing the FULL uncropped Bitmap via Matrix
+ * in an unclipped Compose Canvas (zero half-cut / zero dark void), with API 28+ software
+ * ImageDecoder + API 26-27 BitmapFactory/EXIF fallback and exact 800x800 JPEG export.
  */
 @Composable
 fun MeowsicCoverCropDialog(
     sourceUri: Uri,
+    playlistId: String = "cover",
     onDismiss: () -> Unit,
     onCropped: (savedFileUri: String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var loadedBitmap by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
+    var sourceBitmap by remember(sourceUri) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(sourceUri) { mutableStateOf(true) }
     var loadError by remember(sourceUri) { mutableStateOf<String?>(null) }
+    var scale by remember(sourceUri) { mutableFloatStateOf(1f) }
+    var offset by remember(sourceUri) { mutableStateOf(Offset.Zero) }
+    var cropBoxSize by remember { mutableStateOf(IntSize.Zero) }
     var isSaving by remember { mutableStateOf(false) }
 
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var viewportSizePx by remember { mutableFloatStateOf(0f) }
+    val currentBoxPx by rememberUpdatedState(cropBoxSize.width.toFloat())
+    val currentIsSaving by rememberUpdatedState(isSaving)
+    val drawPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    }
 
-    // 1. Guaranteed photo decoding on IO dispatcher with ImageDecoder + fresh fallback streams
     LaunchedEffect(sourceUri) {
         isLoading = true
         loadError = null
@@ -112,7 +164,7 @@ fun MeowsicCoverCropDialog(
             decodeCoverBitmap(context, sourceUri)
         }
         if (bmp != null) {
-            loadedBitmap = bmp
+            sourceBitmap = bmp
         } else {
             loadError = "Could not load selected photo. Try another image."
         }
@@ -127,332 +179,238 @@ fun MeowsicCoverCropDialog(
             dismissOnClickOutside = false
         )
     ) {
-        Surface(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0E0E11)),
-            color = Color(0xFF0E0E11)
+                .background(Color(0xFF0A0A0C))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Header Row: Leading Icon + Title/Subtitle (weighted) + Circular Reset Icon
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        modifier = Modifier.size(38.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Crop,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            text = "Edit Playlist Cover",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Pinch to zoom and drag to position",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.65f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Surface(
-                        onClick = {
-                            scale = 1f
-                            offset = Offset.Zero
-                        },
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.10f),
-                        enabled = !isSaving && !isLoading && loadedBitmap != null,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.RestartAlt,
-                                contentDescription = "Reset zoom and position",
-                                tint = if (loadedBitmap != null) Color.White else Color.White.copy(alpha = 0.35f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                // 2. Interactive 1:1 Crop Viewport
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFF141418)),
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1A4B8C)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(42.dp)
-                        )
-                    } else if (loadError != null) {
+                    Icon(Icons.Rounded.Crop, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Edit Playlist Cover", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Pinch to zoom and drag to position", color = Color(0xFF9E9E9E), fontSize = 13.sp)
+                }
+                IconButton(
+                    enabled = !isSaving && sourceBitmap != null,
+                    onClick = {
+                        scale = 1f
+                        offset = Offset.Zero
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1C1C1E))
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset", tint = Color.White)
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            // Square Crop Window — Draws FULL uncropped Bitmap via Matrix (Zero Half-Cut / Zero Void)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xFF141416))
+                    .onSizeChanged { newSize ->
+                        cropBoxSize = newSize
+                        val bmp = sourceBitmap
+                        if (bmp != null && newSize.width > 0) {
+                            offset = clampMeowsicCropOffset(
+                                raw = offset,
+                                srcWidth = bmp.width,
+                                srcHeight = bmp.height,
+                                boxPx = newSize.width.toFloat(),
+                                scale = scale
+                            )
+                        }
+                    }
+                    .pointerInput(sourceBitmap) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val bmp = sourceBitmap ?: return@detectTransformGestures
+                            if (currentIsSaving || currentBoxPx <= 0f) return@detectTransformGestures
+                            val newScale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = newScale
+                            offset = clampMeowsicCropOffset(
+                                raw = offset + pan,
+                                srcWidth = bmp.width,
+                                srcHeight = bmp.height,
+                                boxPx = currentBoxPx,
+                                scale = newScale
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = sourceBitmap
+                when {
+                    isLoading -> {
+                        CircularProgressIndicator(color = Color.White)
+                    }
+                    loadError != null -> {
                         Column(
                             modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = loadError ?: "Could not load selected photo.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.75f),
-                                textAlign = TextAlign.Center
+                                text = loadError.orEmpty(),
+                                color = Color.White.copy(alpha = 0.78f),
+                                textAlign = TextAlign.Center,
+                                fontSize = 14.sp
                             )
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
                             TextButton(onClick = onDismiss) {
-                                Text(
-                                    text = "Close",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text("Close", fontWeight = FontWeight.Bold)
                             }
                         }
-                    } else if (loadedBitmap != null) {
-                        val bmp = loadedBitmap!!
-                        val bmpW = bmp.width.toFloat()
-                        val bmpH = bmp.height.toFloat()
-
-                        BoxWithConstraints(
+                    }
+                    bmp != null && !bmp.isRecycled -> {
+                        ComposeCanvas(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(bmpW, bmpH) {
-                                    detectTransformGestures { _, pan, zoom, _ ->
-                                        if (isSaving) return@detectTransformGestures
-                                        val newScale = (scale * zoom).coerceIn(1f, 5f)
-                                        scale = newScale
-
-                                        // Dynamic clamp bounds so no black gaps can appear
-                                        val baseScale = max(viewportSizePx / bmpW, viewportSizePx / bmpH)
-                                        val totalW = bmpW * baseScale * newScale
-                                        val totalH = bmpH * baseScale * newScale
-                                        val maxOffsetX = max(0f, (totalW - viewportSizePx) / 2f)
-                                        val maxOffsetY = max(0f, (totalH - viewportSizePx) / 2f)
-
-                                        offset = Offset(
-                                            x = (offset.x + pan.x).coerceIn(-maxOffsetX, maxOffsetX),
-                                            y = (offset.y + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
-                                        )
-                                    }
-                                }
+                                .clipToBounds()
                         ) {
-                            val density = LocalDensity.current
-                            val sizePx = with(density) { maxWidth.toPx() }
-                            viewportSizePx = sizePx
-
-                            // Render image inside square viewport
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Cover Crop Target",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                        translationX = offset.x
-                                        translationY = offset.y
-                                    }
-                            )
-
-                            // Subtle 3x3 Rule-of-Thirds Grid Overlay + Border
-                            androidx.compose.foundation.Canvas(
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                val strokeColor = Color.White.copy(alpha = 0.22f)
-                                val strokeWidth = 1.dp.toPx()
-                                val w = size.width
-                                val h = size.height
-
-                                // Vertical grid lines
-                                drawLine(strokeColor, Offset(w / 3f, 0f), Offset(w / 3f, h), strokeWidth)
-                                drawLine(strokeColor, Offset(2f * w / 3f, 0f), Offset(2f * w / 3f, h), strokeWidth)
-
-                                // Horizontal grid lines
-                                drawLine(strokeColor, Offset(0f, h / 3f), Offset(w, h / 3f), strokeWidth)
-                                drawLine(strokeColor, Offset(0f, 2f * h / 3f), Offset(w, 2f * h / 3f), strokeWidth)
-
-                                // Rounded Viewport Border
-                                drawRoundRect(
-                                    color = Color.White.copy(alpha = 0.45f),
-                                    style = Stroke(width = 1.5.dp.toPx()),
-                                    cornerRadius = CornerRadius(24.dp.toPx())
+                            val boxPx = size.width
+                            if (boxPx > 0f) {
+                                val matrix = buildMeowsicCropMatrix(
+                                    srcWidth = bmp.width,
+                                    srcHeight = bmp.height,
+                                    targetBoxPx = boxPx,
+                                    previewBoxPx = boxPx,
+                                    scale = scale,
+                                    offset = offset
                                 )
+                                drawIntoCanvas { canvas ->
+                                    canvas.nativeCanvas.drawBitmap(bmp, matrix, drawPaint)
+                                }
                             }
                         }
                     }
                 }
 
-                // 3. Zoom Slider & Action Row
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Zoom Slider Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ZoomIn,
-                            contentDescription = "Zoom",
-                            tint = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Slider(
-                            value = scale,
-                            onValueChange = { newScale ->
-                                scale = newScale
-                                loadedBitmap?.let { bmp ->
-                                    val baseScale = max(viewportSizePx / bmp.width, viewportSizePx / bmp.height)
-                                    val totalW = bmp.width * baseScale * newScale
-                                    val totalH = bmp.height * baseScale * newScale
-                                    val maxOffsetX = max(0f, (totalW - viewportSizePx) / 2f)
-                                    val maxOffsetY = max(0f, (totalH - viewportSizePx) / 2f)
-                                    offset = Offset(
-                                        x = offset.x.coerceIn(-maxOffsetX, maxOffsetX),
-                                        y = offset.y.coerceIn(-maxOffsetY, maxOffsetY)
-                                    )
-                                }
-                            },
-                            valueRange = 1f..5f,
-                            enabled = !isSaving && !isLoading && loadedBitmap != null,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.15f)
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = String.format(java.util.Locale.US, "%.1fx", scale),
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White.copy(alpha = 0.7f)
-                        )
-                    }
+                // Rule-of-thirds overlay grid
+                ComposeCanvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = 1.dp.toPx()
+                    val gridColor = Color.White.copy(alpha = 0.24f)
+                    drawLine(gridColor, Offset(size.width / 3f, 0f), Offset(size.width / 3f, size.height), stroke)
+                    drawLine(gridColor, Offset(size.width * 2f / 3f, 0f), Offset(size.width * 2f / 3f, size.height), stroke)
+                    drawLine(gridColor, Offset(0f, size.height / 3f), Offset(size.width, size.height / 3f), stroke)
+                    drawLine(gridColor, Offset(0f, size.height * 2f / 3f), Offset(size.width, size.height * 2f / 3f), stroke)
+                }
 
-                    // Action Buttons (Cancel / Save Cover)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        TextButton(
-                            onClick = onDismiss,
-                            enabled = !isSaving,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                        ) {
-                            Text(
-                                text = "Cancel",
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontWeight = FontWeight.SemiBold
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            // Zoom Slider
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.ZoomIn, contentDescription = null, tint = Color(0xFF9E9E9E), modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Slider(
+                    value = scale,
+                    enabled = !isSaving && sourceBitmap != null,
+                    onValueChange = { newScale ->
+                        scale = newScale
+                        val bmp = sourceBitmap
+                        if (bmp != null) {
+                            offset = clampMeowsicCropOffset(
+                                raw = offset,
+                                srcWidth = bmp.width,
+                                srcHeight = bmp.height,
+                                boxPx = cropBoxSize.width.toFloat(),
+                                scale = newScale
                             )
                         }
+                    },
+                    valueRange = 1f..4f,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = String.format(Locale.US, "%.1fx", scale),
+                    color = Color(0xFF9E9E9E),
+                    fontSize = 13.sp,
+                    modifier = Modifier.width(36.dp)
+                )
+            }
 
-                        Button(
-                            onClick = {
-                                val bmp = loadedBitmap ?: return@Button
-                                isSaving = true
-                                scope.launch {
-                                    val savedPath = withContext(Dispatchers.IO) {
-                                        cropAndSaveSquare(context, bmp, viewportSizePx, scale, offset)
-                                    }
-                                    isSaving = false
-                                    if (savedPath != null) {
-                                        onCropped(savedPath)
-                                    } else {
-                                        onDismiss()
-                                    }
-                                }
-                            },
-                            enabled = !isSaving && !isLoading && loadedBitmap != null,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = "Save Cover",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
-                                )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !isSaving,
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) {
+                    Text("Cancel", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = {
+                        val bmp = sourceBitmap ?: return@Button
+                        val boxPx = cropBoxSize.width.toFloat().coerceAtLeast(1f)
+                        isSaving = true
+                        scope.launch {
+                            val savedPath = withContext(Dispatchers.IO) {
+                                saveCroppedSquareCover(context, bmp, playlistId, boxPx, scale, offset)
                             }
+                            isSaving = false
+                            if (savedPath != null) onCropped(savedPath) else onDismiss()
                         }
-                    }
+                    },
+                    enabled = sourceBitmap != null && cropBoxSize.width > 0 && !isSaving,
+                    shape = CircleShape,
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) {
+                    Text(if (isSaving) "Saving..." else "Save Cover", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
 }
 
-/**
- * Robust photo decoder for all Android versions and Photo Picker URIs.
- * Uses ImageDecoder on API 28+ (allocating software bitmaps and auto-applying EXIF orientation),
- * with reliable stream-safe fallback.
- */
-private fun decodeCoverBitmap(context: Context, uri: Uri, maxDim: Int = 1600): Bitmap? {
-    // 1. Primary path (API 28+): handles Photo Picker URIs, HEIC/WEBP, and EXIF rotation automatically
+private fun decodeCoverBitmap(context: Context, uri: Uri, maxDim: Int = 2048): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val decoded = runCatching {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val src = ImageDecoder.createSource(context.contentResolver, uri)
+            ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val w = info.size.width
-                val h = info.size.height
-                val largest = maxOf(w, h)
+                val largest = max(info.size.width, info.size.height)
                 if (largest > maxDim) {
                     val ratio = maxDim.toFloat() / largest.toFloat()
                     decoder.setTargetSize(
-                        (w * ratio).toInt().coerceAtLeast(1),
-                        (h * ratio).toInt().coerceAtLeast(1)
+                        (info.size.width * ratio).toInt().coerceAtLeast(1),
+                        (info.size.height * ratio).toInt().coerceAtLeast(1)
                     )
                 }
             }
@@ -460,16 +418,15 @@ private fun decodeCoverBitmap(context: Context, uri: Uri, maxDim: Int = 1600): B
         if (decoded != null) return decoded
     }
 
-    // 2. Fallback path: always open fresh streams (never reuse a consumed InputStream)
     return runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
         }
-        var sampleSize = 1
-        val largest = maxOf(bounds.outWidth, bounds.outHeight)
+        val largest = max(bounds.outWidth, bounds.outHeight)
         if (largest <= 0) return null
 
+        var sampleSize = 1
         while (largest / sampleSize > maxDim) {
             sampleSize *= 2
         }
@@ -481,11 +438,12 @@ private fun decodeCoverBitmap(context: Context, uri: Uri, maxDim: Int = 1600): B
             BitmapFactory.decodeStream(stream, null, opts)
         } ?: return null
 
-        // EXIF orientation for fallback path
         val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
             runCatching {
-                val exif = ExifInterface(stream)
-                exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
             }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
         } ?: ExifInterface.ORIENTATION_NORMAL
 
@@ -508,56 +466,37 @@ private fun decodeCoverBitmap(context: Context, uri: Uri, maxDim: Int = 1600): B
     }.getOrNull()
 }
 
-/**
- * Crops the exact framed square into an 800x800 JPEG in app internal storage.
- */
-private fun cropAndSaveSquare(
+/** Exact 1:1 WYSIWYG 800x800 export using the same shared matrix transform as Canvas preview. */
+private fun saveCroppedSquareCover(
     context: Context,
-    srcBitmap: Bitmap,
-    viewportSizePx: Float,
+    source: Bitmap,
+    playlistId: String,
+    previewBoxPx: Float,
     scale: Float,
     offset: Offset
-): String? {
-    return runCatching {
-        val vSize = if (viewportSizePx > 0f) viewportSizePx else 800f
-        val bmpW = srcBitmap.width.toFloat()
-        val bmpH = srcBitmap.height.toFloat()
+): String? = runCatching {
+    val outSize = 800
+    val output = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(output)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-        val baseScale = max(vSize / bmpW, vSize / bmpH)
-        val totalScale = baseScale * scale
+    val matrix = buildMeowsicCropMatrix(
+        srcWidth = source.width,
+        srcHeight = source.height,
+        targetBoxPx = outSize.toFloat(),
+        previewBoxPx = previewBoxPx,
+        scale = scale,
+        offset = offset
+    )
 
-        // Map viewport corners back into bitmap coordinates
-        val centerX = vSize / 2f + offset.x
-        val centerY = vSize / 2f + offset.y
+    canvas.drawBitmap(source, matrix, paint)
 
-        val srcLeft = ((0f - centerX) / totalScale + bmpW / 2f).coerceIn(0f, bmpW)
-        val srcTop = ((0f - centerY) / totalScale + bmpH / 2f).coerceIn(0f, bmpH)
-        val srcSize = (vSize / totalScale).coerceAtMost(minOf(bmpW - srcLeft, bmpH - srcTop))
-
-        val srcRect = Rect(
-            srcLeft.toInt(),
-            srcTop.toInt(),
-            (srcLeft + srcSize).toInt(),
-            (srcTop + srcSize).toInt()
-        )
-
-        val outputSize = 800
-        val cropped = Bitmap.createBitmap(outputSize, outputSize, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(cropped)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-        val dstRect = Rect(0, 0, outputSize, outputSize)
-
-        canvas.drawBitmap(srcBitmap, srcRect, dstRect, paint)
-
-        // Save into internal storage
-        val coversDir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
-        val savedFile = File(coversDir, "cover_${System.currentTimeMillis()}.jpg")
-
-        FileOutputStream(savedFile).use { fos ->
-            cropped.compress(Bitmap.CompressFormat.JPEG, 92, fos)
-        }
-        cropped.recycle()
-
-        savedFile.absolutePath
-    }.getOrNull()
-}
+    val dir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
+    val safeId = playlistId.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "cover" }
+    val outFile = File(dir, "cover_${safeId}_${System.currentTimeMillis()}.jpg")
+    FileOutputStream(outFile).use { fos ->
+        output.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+    }
+    output.recycle()
+    outFile.absolutePath
+}.getOrNull()

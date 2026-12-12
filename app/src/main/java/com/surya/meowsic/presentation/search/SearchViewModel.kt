@@ -21,9 +21,15 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.surya.meowsic.data.cache.MeowsicCacheManager
+import com.surya.meowsic.data.cache.MeowsicQueryClient
+import com.surya.meowsic.data.cache.MeowsicQueryKeys
+import com.surya.meowsic.data.cache.QueryOptions
 import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.data.download.DownloadedSong
 import com.surya.meowsic.data.download.MeowsicDownloadManager
+import com.surya.meowsic.data.recommendation.InteractionType
+import com.surya.meowsic.data.recommendation.MeowsicFeedQualityFilter
+import com.surya.meowsic.data.recommendation.MeowsicRecommendationEngine
 import com.surya.meowsic.data.search.BrowseCategory
 import com.surya.meowsic.data.search.MeowsicBrowseCategories
 import com.surya.meowsic.data.together.MeowsicTogetherEngine
@@ -82,6 +88,21 @@ class SearchViewModel(
 
     companion object {
         private const val TAG = "SearchViewModel"
+        private val SEARCH_RESULTS_OPTIONS = QueryOptions(
+            staleTimeMs = 5 * 60_000L,
+            gcTimeMs = 20 * 60_000L,
+            retryCount = 2
+        )
+        private val SUGGESTIONS_QUERY_OPTIONS = QueryOptions(
+            staleTimeMs = 5 * 60_000L,
+            gcTimeMs = 20 * 60_000L,
+            retryCount = 0
+        )
+
+        private fun searchResultsKey(query: String, mode: SearchFilterMode): String {
+            val base = MeowsicQueryKeys.searchResults(query)
+            return if (mode == SearchFilterMode.MUSIC) base else "$base:${mode.name.lowercase()}"
+        }
 
         fun upgradeToHighResArtwork(rawUrl: String?, videoId: String = ""): String {
             val url = rawUrl?.trim().orEmpty()
@@ -220,9 +241,18 @@ class SearchViewModel(
     private var playbackJob: Job? = null
     private var progressJob: Job? = null
     private var radioQueueJob: Job? = null
+    private var prefetchJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var sleepTimerEndTimeElapsedMs: Long = 0L
     private var hasRetriedCurrentSong = false
+    @Volatile private var isPlaylistContext = false
+    @Volatile private var isAutoAdvancing = false
+    private var consecutivePlaybackFailures = 0
+    private var pendingShuffledNextIndex: Int? = null
+    private var prefetchedVideoId: String? = null
+    private var activeTelemetrySong: Song? = null
+    private var activeTelemetryMaxPosMs: Long = 0L
+    private var activeTelemetryCompletedRecorded: Boolean = false
 
     // ------------------------------------------------
     // PLAYER LISTENER
@@ -256,6 +286,11 @@ class SearchViewModel(
                     _duration.value = realDuration
                     _isResolving.value = false
                     _isBuffering.value = false
+                    consecutivePlaybackFailures = 0
+                    isAutoAdvancing = false
+
+                    // Warm the next track stream URL in the background as soon as current track is ready
+                    prefetchNextSong()
 
                     // Host Playback Sync: when Host player becomes ready
                     if (MeowsicTogetherEngine.isHostInRoom() && !isApplyingRemoteSync) {
@@ -302,22 +337,47 @@ class SearchViewModel(
                     _isBuffering.value = true
                 }
                 Player.STATE_ENDED -> {
-                    _isPlaying.value = false
                     _isBuffering.value = false
-                    stopProgressTracker()
+                    val finishedSong = activeTelemetrySong
+                    if (finishedSong != null && !activeTelemetryCompletedRecorded) {
+                        activeTelemetryCompletedRecorded = true
+                        val durSec = ((player?.duration?.coerceAtLeast(0L) ?: 0L) / 1000L).toInt()
+                        MeowsicRecommendationEngine.recordEvent(finishedSong, InteractionType.COMPLETED, durSec)
+                    }
+
+                    // Respect Sleep Timer "End of Track" mode if active
                     if (_sleepTimerState.value.isEndOfTrackMode) {
-                        player?.let { p ->
-                            p.pause()
-                            runCatching { p.volume = 1.0f }
-                        }
-                        _sleepTimerState.value = SleepTimerUiState()
+                        _isPlaying.value = false
+                        stopProgressTracker()
+                        player?.pause()
+                        cancelSleepTimer()
                         return
                     }
-                    if (_repeatMode.value == RepeatMode.ONE) {
-                        seekTo(0)
-                        player?.play()
-                    } else {
-                        playNext(auto = true)
+
+                    // Do not auto-advance locally if we are a Play Together Guest (Host drives track changes)
+                    if (MeowsicTogetherEngine.isGuestInRoom()) {
+                        _isPlaying.value = false
+                        stopProgressTracker()
+                        return
+                    }
+
+                    if (isAutoAdvancing) return
+                    isAutoAdvancing = true
+
+                    when (_repeatMode.value) {
+                        RepeatMode.ONE -> {
+                            player?.seekTo(0L)
+                            player?.play()
+                            isAutoAdvancing = false
+                        }
+                        else -> {
+                            val hasNext = advanceToNextTrack(wrapAround = _repeatMode.value == RepeatMode.ALL)
+                            if (!hasNext) {
+                                isAutoAdvancing = false
+                                _isPlaying.value = false
+                                stopProgressTracker()
+                            }
+                        }
                     }
                 }
                 Player.STATE_IDLE -> {
@@ -363,6 +423,7 @@ class SearchViewModel(
             _isResolving.value = false
             _isBuffering.value = false
             _isPlaying.value = false
+            stopProgressTracker()
 
             val failedSong = _currentSong.value
             val isRetryableSourceError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
@@ -375,7 +436,13 @@ class SearchViewModel(
                 hasRetriedCurrentSong = true
                 Log.w("MeowsicPlayer", "Retrying playback with fallback resolver for: ${failedSong.title}")
                 YouTubeStreamResolver.invalidateCache(failedSong.id)
-                playSong(failedSong, isRetry = true, forceFallback = true)
+                playSong(
+                    song = failedSong,
+                    playlist = null,
+                    isRetry = true,
+                    forceFallback = true,
+                    isAutoAdvance = isAutoAdvancing
+                )
                 return
             }
 
@@ -384,15 +451,24 @@ class SearchViewModel(
                 .firstOrNull()
                 ?.responseCode
 
-            _errorMessage.value = if (httpStatus != null) {
+            val errorText = if (httpStatus != null) {
                 "Playback failed (HTTP $httpStatus)"
             } else {
                 "Playback failed (${error.errorCodeName})"
+            }
+
+            if (failedSong != null) {
+                handleTrackPlaybackFailure(failedSong, errorText)
+            } else {
+                isAutoAdvancing = false
+                _errorMessage.value = errorText
             }
         }
     }
 
     init {
+        MeowsicFeedQualityFilter.init(application)
+        MeowsicRecommendationEngine.init(application)
         YouTubeStreamResolver.initialize()
         MeowsicDownloadManager.init(application)
         MeowsicTogetherEngine.initialize(application)
@@ -485,7 +561,8 @@ class SearchViewModel(
                 videoId = song.id,
                 title = song.title,
                 artist = song.artist,
-                durationSeconds = durSec
+                durationSeconds = durSec,
+                forceRefresh = forceRefresh
             )
             if (lyrics != null && !lyrics.isEmpty) {
                 _lyricsState.value = LyricsUiState.Success(lyrics)
@@ -521,16 +598,25 @@ class SearchViewModel(
 
         suggestionJob = viewModelScope.launch {
             delay(250L)
+            val filterMode = _searchFilterMode.value
+            val resultsKey = searchResultsKey(trimmed, filterMode)
+            val suggestKey = MeowsicQueryKeys.searchSuggestions(trimmed)
             coroutineScope {
                 val songsDeferred = async(Dispatchers.IO) {
                     if (trimmed.length >= 2) {
-                        runCatching {
-                            searchWithNewPipe(trimmed).take(8)
-                        }.getOrDefault(emptyList())
+                        MeowsicQueryClient.fetchQuery(
+                            key = resultsKey,
+                            options = SEARCH_RESULTS_OPTIONS
+                        ) {
+                            searchWithNewPipe(trimmed)
+                        }.getOrDefault(emptyList()).take(8)
                     } else emptyList()
                 }
                 val textDeferred = async(Dispatchers.IO) {
-                    runCatching {
+                    MeowsicQueryClient.fetchQuery(
+                        key = suggestKey,
+                        options = SUGGESTIONS_QUERY_OPTIONS
+                    ) {
                         MeowsicBrowseCategories.fetchSearchSuggestions(trimmed)
                     }.getOrDefault(emptyList())
                 }
@@ -653,7 +739,13 @@ class SearchViewModel(
 
             try {
                 Log.d(TAG, "Searching YouTube via NewPipe InnerTube: $trimmed")
-                val songs = searchWithNewPipe(trimmed)
+                val resultsKey = searchResultsKey(trimmed, _searchFilterMode.value)
+                val songs = MeowsicQueryClient.fetchQuery(
+                    key = resultsKey,
+                    options = SEARCH_RESULTS_OPTIONS
+                ) {
+                    searchWithNewPipe(trimmed)
+                }.getOrThrow()
                 _searchResults.value = songs
                 Log.d(TAG, "Search completed: ${songs.size} songs found")
                 if (songs.isEmpty()) {
@@ -781,6 +873,10 @@ class SearchViewModel(
 
     fun toggleShuffle() {
         _isShuffle.value = !_isShuffle.value
+        pendingShuffledNextIndex = null
+        if (player?.playbackState == Player.STATE_READY) {
+            prefetchNextSong()
+        }
     }
 
     fun toggleRepeat() {
@@ -788,6 +884,124 @@ class SearchViewModel(
             RepeatMode.OFF -> RepeatMode.ALL
             RepeatMode.ALL -> RepeatMode.ONE
             RepeatMode.ONE -> RepeatMode.OFF
+        }
+        if (player?.playbackState == Player.STATE_READY) {
+            prefetchNextSong()
+        }
+    }
+
+    fun playFromPlaylist(songs: List<Song>, startIndex: Int = 0) {
+        val cleanList = songs.filterNot { isControlSong(it) }
+        if (cleanList.isEmpty()) return
+        val safeIndex = startIndex.coerceIn(0, cleanList.lastIndex)
+        isPlaylistContext = true
+        radioQueueJob?.cancel()
+        pendingShuffledNextIndex = null
+        consecutivePlaybackFailures = 0
+        isAutoAdvancing = false
+        playSong(
+            song = cleanList[safeIndex],
+            playlist = cleanList,
+            startIndex = safeIndex,
+            preservePlaylistContext = true
+        )
+    }
+
+    /**
+     * Inserts [song] immediately after the currently playing track without interrupting playback.
+     * Starts playback immediately if nothing is loaded yet.
+     */
+    fun enqueueNext(song: Song) {
+        if (isControlSong(song)) return
+        val highResSong = song.copy(
+            thumbnailUrl = upgradeToHighResArtwork(song.thumbnailUrl, song.id)
+        )
+        if (MeowsicTogetherEngine.isGuestInRoom() && !isApplyingRemoteSync) {
+            MeowsicTogetherEngine.suggestTrack(
+                TrackInfo(
+                    id = highResSong.id,
+                    title = highResSong.title,
+                    artist = highResSong.artist,
+                    thumbnail = highResSong.thumbnailUrl,
+                    duration = 0L
+                )
+            )
+            return
+        }
+        val cleanQueue = _queue.value.filterNot { isControlSong(it) }
+        val curSong = _currentSong.value
+        if (curSong == null && cleanQueue.isEmpty()) {
+            playSong(
+                song = highResSong,
+                playlist = listOf(highResSong),
+                startIndex = 0,
+                preservePlaylistContext = true
+            )
+            return
+        }
+        isPlaylistContext = true
+        radioQueueJob?.cancel()
+        val mutated = computeQueuePlayNext(
+            existingQueue = cleanQueue,
+            currentIndex = _currentIndex.value,
+            currentSong = curSong,
+            newSong = highResSong
+        )
+        _queue.value = mutated.queue
+        _currentIndex.value = mutated.currentIndex
+        pendingShuffledNextIndex = mutated.nextIndex
+        if (player?.playbackState == Player.STATE_READY) {
+            prefetchNextSong()
+        }
+    }
+
+    /**
+     * Appends [song] to the end of the playing queue without interrupting playback.
+     * Starts playback immediately if nothing is loaded yet.
+     */
+    fun addToQueue(song: Song) {
+        addAllToQueue(listOf(song))
+    }
+
+    /**
+     * Appends [songs] to the end of the playing queue without interrupting playback.
+     */
+    fun addAllToQueue(songs: List<Song>) {
+        val cleanNew = songs.filterNot { isControlSong(it) }.map {
+            it.copy(thumbnailUrl = upgradeToHighResArtwork(it.thumbnailUrl, it.id))
+        }
+        if (cleanNew.isEmpty()) return
+        if (MeowsicTogetherEngine.isGuestInRoom() && !isApplyingRemoteSync) {
+            val first = cleanNew.first()
+            MeowsicTogetherEngine.suggestTrack(
+                TrackInfo(
+                    id = first.id,
+                    title = first.title,
+                    artist = first.artist,
+                    thumbnail = first.thumbnailUrl,
+                    duration = 0L
+                )
+            )
+            return
+        }
+        val cleanQueue = _queue.value.filterNot { isControlSong(it) }
+        val curSong = _currentSong.value
+        if (curSong == null && cleanQueue.isEmpty()) {
+            playFromPlaylist(cleanNew, 0)
+            return
+        }
+        isPlaylistContext = true
+        radioQueueJob?.cancel()
+        val mutated = computeQueueAppend(
+            existingQueue = cleanQueue,
+            currentIndex = _currentIndex.value,
+            currentSong = curSong,
+            newSongs = cleanNew
+        )
+        _queue.value = mutated.queue
+        _currentIndex.value = mutated.currentIndex
+        if (player?.playbackState == Player.STATE_READY) {
+            prefetchNextSong()
         }
     }
 
@@ -797,19 +1011,29 @@ class SearchViewModel(
      */
     fun playSongWithRadio(song: Song) {
         radioQueueJob?.cancel()
+        isPlaylistContext = false
+        pendingShuffledNextIndex = null
+        consecutivePlaybackFailures = 0
+        isAutoAdvancing = false
+
         val highResSong = song.copy(
             thumbnailUrl = upgradeToHighResArtwork(song.thumbnailUrl, song.id)
         )
         // Start playback immediately with the tapped song at index 0
-        playSong(highResSong, listOf(highResSong))
+        playSong(
+            song = highResSong,
+            playlist = listOf(highResSong),
+            startIndex = 0,
+            preservePlaylistContext = false
+        )
 
         // Fetch vibe-matched Up Next Radio queue in background without delaying audio playback
         radioQueueJob = viewModelScope.launch {
             val radioTracks = withContext(Dispatchers.IO) {
                 YouTubeMusicChartsClient.fetchSongRadioQueue(highResSong.id)
             }
-            // Only apply if user is still on the same seed song
-            if (radioTracks.isNotEmpty() && _currentSong.value?.id == highResSong.id) {
+            // Only apply if still in single-song radio context and user is still on the seed song
+            if (!isPlaylistContext && radioTracks.isNotEmpty() && _currentSong.value?.id == highResSong.id) {
                 val fullRadioQueue = buildList {
                     add(highResSong)
                     addAll(radioTracks.filter { it.id != highResSong.id })
@@ -817,6 +1041,7 @@ class SearchViewModel(
 
                 _queue.value = fullRadioQueue
                 _currentIndex.value = 0
+                pendingShuffledNextIndex = null
 
                 MeowsicCacheManager.recordSongPlayed(
                     context = getApplication(),
@@ -824,20 +1049,29 @@ class SearchViewModel(
                     queue = fullRadioQueue,
                     currentIndex = 0
                 )
+                if (player?.playbackState == Player.STATE_READY) {
+                    prefetchNextSong()
+                }
             }
         }
+    }
+
+    private fun isControlSong(song: Song): Boolean {
+        return song.id.startsWith(MeowsicTogetherEngine.GUEST_CMD_PREFIX) ||
+            song.id.equals("cmd", ignoreCase = true) ||
+            (song.title.equals("cmd", ignoreCase = true) && song.artist.equals("meowsic", ignoreCase = true))
     }
 
     fun playSong(
         song: Song,
         playlist: List<Song>? = null,
         isRetry: Boolean = false,
-        forceFallback: Boolean = false
+        forceFallback: Boolean = false,
+        startIndex: Int? = null,
+        isAutoAdvance: Boolean = false,
+        preservePlaylistContext: Boolean = true
     ) {
-        if (song.id.startsWith(MeowsicTogetherEngine.GUEST_CMD_PREFIX) ||
-            song.id.equals("cmd", ignoreCase = true) ||
-            (song.title.equals("cmd", ignoreCase = true) && song.artist.equals("meowsic", ignoreCase = true))
-        ) {
+        if (isControlSong(song)) {
             return
         }
 
@@ -859,36 +1093,45 @@ class SearchViewModel(
         if (!isRetry) {
             hasRetriedCurrentSong = false
         }
-        if (playlist != null && playlist.size > 1) {
-            radioQueueJob?.cancel()
+        if (!isRetry && !isAutoAdvance) {
+            consecutivePlaybackFailures = 0
+            isAutoAdvancing = false
         }
+        pendingShuffledNextIndex = null
 
         val highResSong = song.copy(
             thumbnailUrl = upgradeToHighResArtwork(song.thumbnailUrl, song.id)
         )
 
         if (playlist != null && playlist.isNotEmpty()) {
-            val filteredPlaylist = playlist.filterNot {
-                it.id.startsWith(MeowsicTogetherEngine.GUEST_CMD_PREFIX) ||
-                it.id.equals("cmd", ignoreCase = true) ||
-                (it.title.equals("cmd", ignoreCase = true) && it.artist.equals("meowsic", ignoreCase = true))
-            }
+            val filteredPlaylist = playlist.filterNot { isControlSong(it) }
             val highResPlaylist = filteredPlaylist.map {
                 it.copy(thumbnailUrl = upgradeToHighResArtwork(it.thumbnailUrl, it.id))
             }
-            _queue.value = highResPlaylist
-            val idx = highResPlaylist.indexOfFirst { it.id == highResSong.id }
-            _currentIndex.value = if (idx >= 0) idx else 0
-        } else {
-            val currentList = _queue.value.filterNot {
-                it.id.startsWith(MeowsicTogetherEngine.GUEST_CMD_PREFIX) ||
-                it.id.equals("cmd", ignoreCase = true) ||
-                (it.title.equals("cmd", ignoreCase = true) && it.artist.equals("meowsic", ignoreCase = true))
+            if (highResPlaylist.isNotEmpty()) {
+                if (highResPlaylist.size > 1) {
+                    isPlaylistContext = true
+                    radioQueueJob?.cancel()
+                } else if (!preservePlaylistContext) {
+                    isPlaylistContext = false
+                } else if (isPlaylistContext) {
+                    radioQueueJob?.cancel()
+                }
+                _queue.value = highResPlaylist
+                val resolvedIdx = startIndex
+                    ?.takeIf { it in highResPlaylist.indices && highResPlaylist[it].id == highResSong.id }
+                    ?: highResPlaylist.indexOfFirst { it.id == highResSong.id }.coerceAtLeast(0)
+                _currentIndex.value = resolvedIdx
             }
-            val idx = currentList.indexOfFirst { it.id == highResSong.id }
+        } else {
+            val currentList = _queue.value.filterNot { isControlSong(it) }
+            val explicitIdx = startIndex?.takeIf { it in currentList.indices && currentList[it].id == highResSong.id }
+            val idx = explicitIdx ?: currentList.indexOfFirst { it.id == highResSong.id }
             if (idx >= 0) {
                 _currentIndex.value = idx
             } else {
+                isPlaylistContext = false
+                radioQueueJob?.cancel()
                 if (currentList.isEmpty()) {
                     _queue.value = listOf(highResSong)
                     _currentIndex.value = 0
@@ -899,7 +1142,24 @@ class SearchViewModel(
             }
         }
 
-        Log.d(TAG, "Playing song: ${highResSong.title} (${highResSong.id}) at index ${_currentIndex.value}")
+        Log.d(TAG, "Playing song: ${highResSong.title} (${highResSong.id}) at index ${_currentIndex.value}/${_queue.value.size} (playlist=$isPlaylistContext)")
+
+        if (activeTelemetrySong?.id != highResSong.id) {
+            val prevSong = activeTelemetrySong
+            if (prevSong != null && !isRetry && !isAutoAdvance &&
+                !activeTelemetryCompletedRecorded && activeTelemetryMaxPosMs in 1L..29_999L
+            ) {
+                MeowsicRecommendationEngine.recordEvent(
+                    prevSong,
+                    InteractionType.SKIPPED_EARLY,
+                    (activeTelemetryMaxPosMs / 1000L).toInt()
+                )
+            }
+            activeTelemetrySong = highResSong
+            activeTelemetryMaxPosMs = 0L
+            activeTelemetryCompletedRecorded = false
+            MeowsicRecommendationEngine.recordEvent(highResSong, InteractionType.PLAYED)
+        }
 
         MeowsicCacheManager.recordSongPlayed(
             context = getApplication(),
@@ -915,9 +1175,7 @@ class SearchViewModel(
         if (MeowsicTogetherEngine.isHostInRoom() && !isApplyingRemoteSync) {
             lastBroadcastTrackId = highResSong.id
             val upcomingQueue = _queue.value.drop(_currentIndex.value + 1).take(50).filterNot {
-                it.id.startsWith(MeowsicTogetherEngine.GUEST_CMD_PREFIX) ||
-                it.id.equals("cmd", ignoreCase = true) ||
-                (it.title.equals("cmd", ignoreCase = true) && it.artist.equals("meowsic", ignoreCase = true))
+                isControlSong(it)
             }.map { qSong ->
                 TrackInfo(
                     id = qSong.id,
@@ -957,6 +1215,7 @@ class SearchViewModel(
             _currentSong.value = displaySong
             _playbackPosition.value = 0L
             _duration.value = 0L
+            prefetchNextTrackLyrics()
 
             try {
                 var resolvedAudioUrlString: String? = null
@@ -1004,11 +1263,9 @@ class SearchViewModel(
                 }
 
                 withContext(Dispatchers.Main) {
-                    activePlayer.stop()
-                    activePlayer.clearMediaItems()
                     activePlayer.setPlaybackParameters(PlaybackParameters.DEFAULT)
                     runCatching { activePlayer.volume = 1.0f }
-                    activePlayer.setMediaItem(mediaItem)
+                    activePlayer.setMediaItem(mediaItem, true)
                     activePlayer.prepare()
                     activePlayer.play()
                 }
@@ -1018,12 +1275,119 @@ class SearchViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to resolve and play song", e)
-                _errorMessage.value = "Cannot play ${highResSong.title}: ${e.localizedMessage ?: e.message}"
-                _isResolving.value = false
+                handleTrackPlaybackFailure(
+                    failedSong = displaySong,
+                    errorText = "Cannot play ${displaySong.title}: ${e.localizedMessage ?: e.message}"
+                )
             }
         }
         playSongJob = job
         playbackJob = job
+    }
+
+    private fun resolveNextQueueIndex(currentList: List<Song>, wrapAround: Boolean): Int? {
+        if (currentList.isEmpty()) return null
+        val currentIdx = _currentIndex.value.coerceIn(0, currentList.lastIndex)
+        if (_isShuffle.value && currentList.size > 1) {
+            val cachedNext = pendingShuffledNextIndex
+            if (cachedNext != null && cachedNext in currentList.indices && cachedNext != currentIdx) {
+                return cachedNext
+            }
+            val validIndices = currentList.indices.filter { it != currentIdx }
+            if (validIndices.isEmpty()) return null
+            val picked = validIndices.random()
+            pendingShuffledNextIndex = picked
+            return picked
+        }
+        return when {
+            currentIdx + 1 < currentList.size -> currentIdx + 1
+            wrapAround -> 0
+            else -> null
+        }
+    }
+
+    private fun peekNextQueueSong(): Song? {
+        if (_repeatMode.value == RepeatMode.ONE) return null
+        val currentList = _queue.value
+        if (currentList.isEmpty()) return null
+        val nextIdx = resolveNextQueueIndex(
+            currentList = currentList,
+            wrapAround = _repeatMode.value == RepeatMode.ALL
+        ) ?: return null
+        return currentList.getOrNull(nextIdx)
+    }
+
+    private fun prefetchNextTrackLyrics() {
+        val nextSong = peekNextQueueSong() ?: return
+        if (nextSong.id.isBlank()) return
+        val durSec = MeowsicLyricsParser.parseDurationStringToSeconds(nextSong.duration)
+        lyricsRepository.prefetchLyrics(
+            videoId = nextSong.id,
+            title = nextSong.title,
+            artist = nextSong.artist,
+            durationSeconds = durSec
+        )
+    }
+
+    private fun prefetchNextSong() {
+        if (MeowsicTogetherEngine.isGuestInRoom()) return
+        val nextSong = peekNextQueueSong() ?: return
+        prefetchNextTrackLyrics()
+        if (MeowsicDownloadManager.getLocalAudioUri(nextSong.id) != null) return
+        if (prefetchJob?.isActive == true && prefetchedVideoId == nextSong.id) return
+
+        prefetchJob?.cancel()
+        prefetchedVideoId = nextSong.id
+        prefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                YouTubeStreamResolver.resolveAudioUrl(nextSong.id, forceRefresh = false)
+            }
+        }
+    }
+
+    private fun advanceToNextTrack(wrapAround: Boolean): Boolean {
+        val currentList = _queue.value
+        if (currentList.isEmpty()) return false
+        val nextIdx = resolveNextQueueIndex(currentList, wrapAround) ?: return false
+        if (nextIdx !in currentList.indices) return false
+
+        pendingShuffledNextIndex = null
+        _currentIndex.value = nextIdx
+        playSong(
+            song = currentList[nextIdx],
+            playlist = null,
+            startIndex = nextIdx,
+            isAutoAdvance = true,
+            preservePlaylistContext = true
+        )
+        return true
+    }
+
+    private fun handleTrackPlaybackFailure(failedSong: Song, errorText: String) {
+        if (_currentSong.value?.id != failedSong.id) return
+        _isResolving.value = false
+        _isBuffering.value = false
+        _isPlaying.value = false
+        stopProgressTracker()
+
+        val isGuest = MeowsicTogetherEngine.isGuestInRoom()
+        if (!isGuest && _queue.value.size > 1) {
+            consecutivePlaybackFailures++
+            if (consecutivePlaybackFailures <= 3) {
+                Log.w(
+                    TAG,
+                    "Skipping unplayable track ${failedSong.title}, advancing to next ($consecutivePlaybackFailures/3)"
+                )
+                isAutoAdvancing = true
+                if (advanceToNextTrack(wrapAround = _repeatMode.value == RepeatMode.ALL)) {
+                    return
+                }
+            }
+        }
+
+        isAutoAdvancing = false
+        consecutivePlaybackFailures = 0
+        _errorMessage.value = errorText
     }
 
     fun playNext(auto: Boolean = false) {
@@ -1048,25 +1412,24 @@ class SearchViewModel(
             return
         }
 
-        val currentIdx = _currentIndex.value
-        val nextIdx = when {
-            _isShuffle.value && currentList.size > 1 -> {
-                val validIndices = currentList.indices.filter { it != currentIdx }
-                if (validIndices.isNotEmpty()) validIndices.random() else currentIdx
-            }
-            currentIdx + 1 < currentList.size -> currentIdx + 1
-            _repeatMode.value == RepeatMode.ALL -> 0
-            else -> -1
+        if (!auto) {
+            consecutivePlaybackFailures = 0
+            isAutoAdvancing = false
         }
 
-        if (nextIdx != -1 && nextIdx in currentList.indices) {
-            _currentIndex.value = nextIdx
-            playSong(currentList[nextIdx], playlist = currentList)
-        } else {
+        val wrap = !auto || _repeatMode.value == RepeatMode.ALL
+        if (!advanceToNextTrack(wrapAround = wrap)) {
             if (!auto) {
+                pendingShuffledNextIndex = null
                 _currentIndex.value = 0
-                playSong(currentList[0], playlist = currentList)
+                playSong(
+                    song = currentList[0],
+                    playlist = null,
+                    startIndex = 0,
+                    preservePlaylistContext = true
+                )
             } else {
+                isAutoAdvancing = false
                 _isPlaying.value = false
                 stopProgressTracker()
             }
@@ -1092,7 +1455,7 @@ class SearchViewModel(
             return
         }
 
-        val currentIdx = _currentIndex.value
+        val currentIdx = _currentIndex.value.coerceIn(0, currentList.lastIndex)
         val prevIdx = when {
             _isShuffle.value && currentList.size > 1 -> {
                 val validIndices = currentList.indices.filter { it != currentIdx }
@@ -1104,8 +1467,16 @@ class SearchViewModel(
         }
 
         if (prevIdx in currentList.indices && prevIdx != currentIdx) {
+            consecutivePlaybackFailures = 0
+            isAutoAdvancing = false
+            pendingShuffledNextIndex = null
             _currentIndex.value = prevIdx
-            playSong(currentList[prevIdx], playlist = currentList)
+            playSong(
+                song = currentList[prevIdx],
+                playlist = null,
+                startIndex = prevIdx,
+                preservePlaylistContext = true
+            )
         } else {
             seekTo(0)
             player?.play()
@@ -1152,6 +1523,8 @@ class SearchViewModel(
     fun stopPlayback() {
         playSongJob?.cancel()
         playbackJob?.cancel()
+        prefetchJob?.cancel()
+        isAutoAdvancing = false
         stopProgressTracker()
         player?.stop()
         _isResolving.value = false
@@ -1179,8 +1552,22 @@ class SearchViewModel(
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
             while (isActive) {
-                _playbackPosition.value = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
-                _duration.value = player?.duration?.coerceAtLeast(0L) ?: 0L
+                val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                val dur = player?.duration?.coerceAtLeast(0L) ?: 0L
+                _playbackPosition.value = pos
+                _duration.value = dur
+                val telemetrySong = activeTelemetrySong
+                if (telemetrySong != null && _currentSong.value?.id == telemetrySong.id) {
+                    if (pos > activeTelemetryMaxPosMs) activeTelemetryMaxPosMs = pos
+                    if (!activeTelemetryCompletedRecorded && dur > 0L && pos >= (dur * 0.80).toLong()) {
+                        activeTelemetryCompletedRecorded = true
+                        MeowsicRecommendationEngine.recordEvent(
+                            telemetrySong,
+                            InteractionType.COMPLETED,
+                            (pos / 1000L).toInt()
+                        )
+                    }
+                }
                 delay(200)
             }
         }
@@ -1577,6 +1964,8 @@ class SearchViewModel(
         suggestionJob?.cancel()
         playSongJob?.cancel()
         playbackJob?.cancel()
+        radioQueueJob?.cancel()
+        prefetchJob?.cancel()
         sleepTimerJob?.cancel()
         player?.let { p -> runCatching { p.volume = 1.0f } }
         stopProgressTracker()
@@ -1595,4 +1984,84 @@ class SearchViewModel(
         Log.d(TAG, "SearchViewModel cleared and MediaController released")
         super.onCleared()
     }
+}
+
+internal data class QueueMutationResult(
+    val queue: List<Song>,
+    val currentIndex: Int,
+    val nextIndex: Int
+)
+
+internal fun computeQueuePlayNext(
+    existingQueue: List<Song>,
+    currentIndex: Int,
+    currentSong: Song?,
+    newSong: Song
+): QueueMutationResult {
+    if (existingQueue.isEmpty()) {
+        return if (currentSong != null) {
+            QueueMutationResult(
+                queue = listOf(currentSong, newSong),
+                currentIndex = 0,
+                nextIndex = 1
+            )
+        } else {
+            QueueMutationResult(
+                queue = listOf(newSong),
+                currentIndex = 0,
+                nextIndex = 0
+            )
+        }
+    }
+    val safeCurrentIdx = currentIndex.coerceIn(0, existingQueue.lastIndex)
+    val mutable = existingQueue.toMutableList()
+    var i = mutable.lastIndex
+    while (i > safeCurrentIdx) {
+        if (mutable[i].id == newSong.id) {
+            mutable.removeAt(i)
+        }
+        i--
+    }
+    val insertIdx = (safeCurrentIdx + 1).coerceIn(0, mutable.size)
+    mutable.add(insertIdx, newSong)
+    return QueueMutationResult(
+        queue = mutable,
+        currentIndex = safeCurrentIdx,
+        nextIndex = insertIdx
+    )
+}
+
+internal fun computeQueueAppend(
+    existingQueue: List<Song>,
+    currentIndex: Int,
+    currentSong: Song?,
+    newSongs: List<Song>
+): QueueMutationResult {
+    if (newSongs.isEmpty()) {
+        val safeIdx = if (existingQueue.isEmpty()) -1 else currentIndex.coerceIn(0, existingQueue.lastIndex)
+        return QueueMutationResult(existingQueue, safeIdx, safeIdx)
+    }
+    if (existingQueue.isEmpty()) {
+        return if (currentSong != null) {
+            val combined = listOf(currentSong) + newSongs
+            QueueMutationResult(
+                queue = combined,
+                currentIndex = 0,
+                nextIndex = 1.coerceAtMost(combined.lastIndex)
+            )
+        } else {
+            QueueMutationResult(
+                queue = newSongs,
+                currentIndex = 0,
+                nextIndex = 0
+            )
+        }
+    }
+    val safeCurrentIdx = currentIndex.coerceIn(0, existingQueue.lastIndex)
+    val combined = existingQueue + newSongs
+    return QueueMutationResult(
+        queue = combined,
+        currentIndex = safeCurrentIdx,
+        nextIndex = (safeCurrentIdx + 1).coerceIn(0, combined.lastIndex)
+    )
 }

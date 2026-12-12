@@ -1,7 +1,13 @@
 package com.surya.meowsic.presentation.home
 
+import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,8 +41,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -47,10 +59,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,17 +95,39 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.surya.meowsic.BuildConfig
+import com.surya.meowsic.data.audio.MeowsicEqPresets
+import com.surya.meowsic.data.audio.MeowsicEqualizerEngine
 import com.surya.meowsic.data.import.SpotifyImportProgress
 import com.surya.meowsic.data.import.SpotifyPlaylistImporter
 import com.surya.meowsic.data.import.YouTubeImportProgress
 import com.surya.meowsic.data.import.YouTubePlaylistImporter
+import com.surya.meowsic.data.preferences.MeowsicAppearancePrefs
+import com.surya.meowsic.data.preferences.MeowsicDownloadQuality
+import com.surya.meowsic.presentation.player.MeowsicSimpleUiPreferences
+import com.surya.meowsic.presentation.player.MeowsicSimpleUiVariant
+import com.surya.meowsic.presentation.player.MeowsicSliderPreferences
+import com.surya.meowsic.presentation.player.MeowsicSliderStyle
+import com.surya.meowsic.presentation.player.MeowsicSliderStyleDialog
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.surya.meowsic.presentation.search.SearchViewModel
 import com.surya.meowsic.presentation.search.SleepTimerUiState
+import com.surya.meowsic.presentation.settings.MeowsicEqualizerScreen
+import com.surya.meowsic.presentation.settings.MeowsicThemeAndColoursScreen
+import com.surya.meowsic.ui.glass.GlassDebugScreen
 import com.surya.meowsic.ui.glass.MeowsicGlassPreferences
+import com.surya.meowsic.ui.theme.LocalMeowsicDarkTheme
+import com.surya.meowsic.ui.theme.MeowsicNavTokens
+import com.surya.meowsic.ui.theme.MeowsicThemeManager
+import com.surya.meowsic.ui.theme.barsBottomPadding
+import com.surya.meowsic.ui.theme.liquidGlassIconButton
+import com.surya.meowsic.util.MeowsicDisplayRefreshHelper
 import kotlinx.coroutines.launch
 
 /**
@@ -199,6 +236,7 @@ fun MeowsicSettingGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Column(modifier = modifier.fillMaxWidth().padding(top = 20.dp)) {
         Text(
             text = title.uppercase(),
@@ -206,7 +244,7 @@ fun MeowsicSettingGroup(
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.8.sp
             ),
-            color = Color.White.copy(alpha = 0.62f),
+            color = colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(
                 start = SettingRowPaddingHorizontal,
                 end = SettingRowPaddingHorizontal,
@@ -217,7 +255,7 @@ fun MeowsicSettingGroup(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(SettingGroupShape)
-                .background(Color(0xFF171C22))
+                .background(colorScheme.surfaceContainer)
                 .drawWithContent {
                     clipRect(top = SettingDividerThickness.toPx()) {
                         this@drawWithContent.drawContent()
@@ -235,7 +273,8 @@ fun MeowsicSettingItem(
     onClick: (() -> Unit)? = null,
     switch: Pair<Boolean, (Boolean) -> Unit>? = null
 ) {
-    val dividerColor = Color.White.copy(alpha = 0.10f)
+    val colorScheme = MaterialTheme.colorScheme
+    val dividerColor = colorScheme.outlineVariant.copy(alpha = 0.35f)
     Box(
         modifier = Modifier
             .drawBehind {
@@ -264,13 +303,13 @@ fun MeowsicSettingItem(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp
                     ),
-                    color = Color.White
+                    color = colorScheme.onSurface
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.66f)
+                    color = colorScheme.onSurfaceVariant
                 )
             }
             if (switch != null) {
@@ -291,46 +330,164 @@ fun MeowsicSettingScreen(
     onBack: () -> Unit
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val currentSong by searchViewModel.currentSong.collectAsState()
     val sleepTimerState by searchViewModel.sleepTimerState.collectAsState()
     val liquidGlassEnabled by MeowsicGlassPreferences.enabled.collectAsState()
+    val currentSliderStyle by MeowsicSliderPreferences.style.collectAsState()
+    val simpleUiEnabled by MeowsicSimpleUiPreferences.enabled.collectAsState()
+    val simpleUiVariant by MeowsicSimpleUiPreferences.variant.collectAsState()
+    val compactNavMode by MeowsicAppearancePrefs.compactNavMode.collectAsState()
+    val highRefreshRate by MeowsicAppearancePrefs.highRefreshRate.collectAsState()
+    val downloadQuality by MeowsicAppearancePrefs.downloadQuality.collectAsState()
+    val themeConfig by MeowsicThemeManager.config.collectAsState()
+    val eqState by MeowsicEqualizerEngine.state.collectAsState()
+
+    var showSliderStyleDialog by rememberSaveable { mutableStateOf(false) }
+    var showDownloadQualityDialog by rememberSaveable { mutableStateOf(false) }
+    var activeSubScreen by rememberSaveable { mutableStateOf<String?>(null) }
+
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = LocalMeowsicDarkTheme.current
+    val screenBackdrop = rememberLayerBackdrop()
+
+    LaunchedEffect(Unit) {
+        MeowsicSliderPreferences.init(context)
+        MeowsicSimpleUiPreferences.init(context)
+        MeowsicAppearancePrefs.init(context)
+        MeowsicThemeManager.init(context)
+        MeowsicEqualizerEngine.init(context)
+    }
+
+    when (activeSubScreen) {
+        "equalizer" -> {
+            MeowsicEqualizerScreen(onBack = { activeSubScreen = null })
+            return
+        }
+        "theme_colours" -> {
+            MeowsicThemeAndColoursScreen(onBack = { activeSubScreen = null })
+            return
+        }
+        "glass_debug" -> {
+            if (BuildConfig.DEBUG) {
+                GlassDebugScreen(onBack = { activeSubScreen = null })
+                return
+            } else {
+                activeSubScreen = null
+            }
+        }
+    }
 
     BackHandler(onBack = onBack)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0E11))
+            .background(colorScheme.background)
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .layerBackdrop(screenBackdrop)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(
                 top = statusBarTop + 8.dp,
-                bottom = 180.dp
+                bottom = barsBottomPadding(currentSong != null)
             )
         ) {
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
+                        .padding(start = 52.dp, top = 12.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Settings",
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
+                        color = colorScheme.onBackground
+                    )
+                }
+            }
+
+            item {
+                MeowsicSettingGroup(title = "Appearance") {
+                    MeowsicSettingItem(
+                        title = "Theme & Colours",
+                        subtitle = buildString {
+                            append(themeConfig.mode.label)
+                            if (themeConfig.dynamicColor) append(" • Dynamic")
+                        },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeSubScreen = "theme_colours"
+                        }
+                    )
+                    MeowsicSettingItem(
+                        title = "Compact Mode",
+                        subtitle = "Hide navigation bar labels and use a slimmer icon-only bar",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            MeowsicAppearancePrefs.setCompactNavMode(context, !compactNavMode)
+                        },
+                        switch = compactNavMode to { enabled ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            MeowsicAppearancePrefs.setCompactNavMode(context, enabled)
+                        }
+                    )
+                    MeowsicSettingItem(
+                        title = "Enable high refresh rate",
+                        subtitle = "Force the display to run at the highest supported refresh rate (e.g. 120Hz)",
+                        onClick = {
+                            val next = !highRefreshRate
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            MeowsicAppearancePrefs.setHighRefreshRate(context, next)
+                            (context as? Activity)?.let { MeowsicDisplayRefreshHelper.apply(it, next) }
+                        },
+                        switch = highRefreshRate to { enabled ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            MeowsicAppearancePrefs.setHighRefreshRate(context, enabled)
+                            (context as? Activity)?.let { MeowsicDisplayRefreshHelper.apply(it, enabled) }
+                        }
+                    )
+                    if (BuildConfig.DEBUG) {
+                        MeowsicSettingItem(
+                            title = "Liquid Glass Debug",
+                            subtitle = "Inspect refraction, blur, lens & rim over high-contrast stripes",
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeSubScreen = "glass_debug"
+                            }
+                        )
+                    }
+                }
+            }
+
+            item {
+                MeowsicSettingGroup(title = "Audio & Downloads") {
+                    val activePresetLabel = eqState.activeAutoEqName
+                        ?: MeowsicEqPresets.ALL.firstOrNull { it.id == eqState.activePresetId }?.label
+                        ?: "Custom"
+                    MeowsicSettingItem(
+                        title = "Equalizer",
+                        subtitle = if (eqState.enabled) {
+                            "Enabled • $activePresetLabel"
+                        } else {
+                            "Adjust frequencies, presets and AutoEQ"
+                        },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeSubScreen = "equalizer"
+                        }
+                    )
+                    MeowsicSettingItem(
+                        title = "Download quality",
+                        subtitle = downloadQuality.displayLabel,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showDownloadQualityDialog = true
+                        }
                     )
                 }
             }
@@ -342,6 +499,33 @@ fun MeowsicSettingScreen(
                     onToggle = { newValue ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         MeowsicGlassPreferences.setEnabled(context, newValue)
+                    }
+                )
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
+                PlayerSliderStyleCard(
+                    currentStyle = currentSliderStyle,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showSliderStyleDialog = true
+                    }
+                )
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
+                SimpleUiThemeCard(
+                    enabled = simpleUiEnabled,
+                    selectedVariant = simpleUiVariant,
+                    onToggle = { newValue ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        MeowsicSimpleUiPreferences.setEnabled(context, newValue)
+                    },
+                    onSelectVariant = { variant ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        MeowsicSimpleUiPreferences.setVariant(context, variant)
                     }
                 )
             }
@@ -367,7 +551,111 @@ fun MeowsicSettingScreen(
                 YouTubePlaylistImportCard()
             }
         }
+
+        // Sibling Floating 42.dp Liquid Glass Back Button
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(start = 16.dp, top = 12.dp)
+                .size(42.dp)
+                .liquidGlassIconButton(
+                    backdrop = screenBackdrop,
+                    enabled = liquidGlassEnabled,
+                    isDark = isDark,
+                )
+                .clip(CircleShape)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back",
+                tint = colorScheme.onBackground,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        if (showSliderStyleDialog) {
+            MeowsicSliderStyleDialog(
+                currentStyle = currentSliderStyle,
+                onSelect = { style ->
+                    MeowsicSliderPreferences.setStyle(context, style)
+                    showSliderStyleDialog = false
+                },
+                onDismiss = { showSliderStyleDialog = false }
+            )
+        }
+
+        if (showDownloadQualityDialog) {
+            MeowsicDownloadQualityDialog(
+                currentQuality = downloadQuality,
+                onDismiss = { showDownloadQualityDialog = false },
+                onConfirm = { chosen ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    MeowsicAppearancePrefs.setDownloadQuality(context, chosen)
+                    showDownloadQualityDialog = false
+                }
+            )
+        }
     }
+}
+
+@Composable
+fun MeowsicDownloadQualityDialog(
+    currentQuality: MeowsicDownloadQuality,
+    onDismiss: () -> Unit,
+    onConfirm: (MeowsicDownloadQuality) -> Unit
+) {
+    var pendingSelection by remember(currentQuality) { mutableStateOf(currentQuality) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Download quality",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                MeowsicDownloadQuality.entries.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { pendingSelection = option }
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = pendingSelection == option,
+                            onClick = { pendingSelection = option }
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = option.displayLabel,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(pendingSelection) }) {
+                Text("Change", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
 }
 
 @Composable
@@ -387,16 +675,204 @@ private fun LiquidGlassAppearanceCard(
         }
     }
 
+    SettingsToggleCard(
+        title = "Liquid Glass",
+        subtitle = subtitle,
+        icon = Icons.Rounded.AutoAwesome,
+        enabled = enabled,
+        onToggle = onToggle,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun SimpleUiThemeCard(
+    enabled: Boolean,
+    selectedVariant: MeowsicSimpleUiVariant,
+    onToggle: (Boolean) -> Unit,
+    onSelectVariant: (MeowsicSimpleUiVariant) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val subtitle = if (enabled) {
+        selectedVariant.subtitle
+    } else {
+        "Switch between full-bleed immersive & classic clean player themes"
+    }
+
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp)),
+        shape = RoundedCornerShape(24.dp),
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggle(!enabled) }
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    shape = CircleShape,
+                    color = if (enabled) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = "Simple UI theme",
+                            tint = if (enabled) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Simple UI theme",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        ),
+                        color = colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggle
+                )
+            }
+
+            AnimatedVisibility(
+                visible = enabled,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.5.dp)
+                            .background(colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MeowsicSimpleUiVariant.entries.forEach { variant ->
+                            val isSelected = selectedVariant == variant
+                            Surface(
+                                onClick = { onSelectVariant(variant) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isSelected) {
+                                        colorScheme.primary
+                                    } else {
+                                        colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    }
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = variant.label,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            ),
+                                            color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isSelected) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "Selected",
+                                                        tint = colorScheme.onPrimary,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = variant.subtitle,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .clickable { onToggle(!enabled) },
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF161618),
+        color = colorScheme.surfaceContainer,
         border = BorderStroke(
             width = 1.dp,
-            color = if (enabled) Color(0xFF8CD3FF).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f)
+            color = if (enabled) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outlineVariant.copy(alpha = 0.45f)
         )
     ) {
         Row(
@@ -408,13 +884,13 @@ private fun LiquidGlassAppearanceCard(
             Surface(
                 modifier = Modifier.size(44.dp),
                 shape = CircleShape,
-                color = if (enabled) Color(0xFF1C3345) else Color(0xFF23292F)
+                color = if (enabled) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "Liquid Glass",
-                        tint = if (enabled) Color(0xFF8CD3FF) else Color(0xFFD5DEE7),
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = if (enabled) colorScheme.primary else colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -424,18 +900,18 @@ private fun LiquidGlassAppearanceCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Liquid Glass",
+                    text = title,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp
                     ),
-                    color = Color.White
+                    color = colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.68f)
+                    color = colorScheme.onSurfaceVariant
                 )
             }
 
@@ -444,6 +920,77 @@ private fun LiquidGlassAppearanceCard(
             Switch(
                 checked = enabled,
                 onCheckedChange = onToggle
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerSliderStyleCard(
+    currentStyle: MeowsicSliderStyle,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(24.dp),
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier.size(44.dp),
+                shape = CircleShape,
+                color = colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Player slider style",
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Player slider style",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    ),
+                    color = colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = currentStyle.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -471,11 +1018,12 @@ fun SleepTimerCard(
         }
     }
 
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF161618),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f))
     ) {
         Column(
             modifier = Modifier
@@ -490,13 +1038,13 @@ fun SleepTimerCard(
                 Surface(
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
-                    color = if (sleepTimerState.isActive) Color(0xFF1C3345) else Color(0xFF23292F)
+                    color = if (sleepTimerState.isActive) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Bedtime,
                             contentDescription = "Sleep Timer",
-                            tint = if (sleepTimerState.isActive) Color(0xFF8CD3FF) else Color(0xFFD5DEE7),
+                            tint = if (sleepTimerState.isActive) colorScheme.primary else colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -511,7 +1059,7 @@ fun SleepTimerCard(
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
                         ),
-                        color = Color.White
+                        color = colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     when {
@@ -519,14 +1067,14 @@ fun SleepTimerCard(
                             Text(
                                 text = "Automatically pause playback",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.65f)
+                                color = colorScheme.onSurfaceVariant
                             )
                         }
                         sleepTimerState.isEndOfTrackMode -> {
                             Text(
                                 text = "Pauses after current song",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color(0xFF8CD3FF)
+                                color = colorScheme.primary
                             )
                         }
                         else -> {
@@ -537,7 +1085,7 @@ fun SleepTimerCard(
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace
                                 ),
-                                color = Color(0xFF8CD3FF)
+                                color = colorScheme.primary
                             )
                         }
                     }
@@ -553,7 +1101,7 @@ fun SleepTimerCard(
                     letterSpacing = 0.8.sp,
                     fontWeight = FontWeight.SemiBold
                 ),
-                color = Color.White.copy(alpha = 0.5f)
+                color = colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -577,16 +1125,16 @@ fun SleepTimerCard(
                         label = { Text("$mins min") },
                         shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color(0xFF22252A),
-                            labelColor = Color.White.copy(alpha = 0.88f),
-                            selectedContainerColor = Color(0xFF8CD3FF),
-                            selectedLabelColor = Color(0xFF071E2E)
+                            containerColor = colorScheme.surfaceContainerHigh,
+                            labelColor = colorScheme.onSurface,
+                            selectedContainerColor = colorScheme.primary,
+                            selectedLabelColor = colorScheme.onPrimary
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = isSelected,
-                            borderColor = Color.White.copy(alpha = 0.12f),
-                            selectedBorderColor = Color(0xFF8CD3FF)
+                            borderColor = colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            selectedBorderColor = colorScheme.primary
                         )
                     )
                 }
@@ -598,16 +1146,16 @@ fun SleepTimerCard(
                     label = { Text("End of track") },
                     shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color(0xFF22252A),
-                        labelColor = Color.White.copy(alpha = 0.88f),
-                        selectedContainerColor = Color(0xFF8CD3FF),
-                        selectedLabelColor = Color(0xFF071E2E)
+                        containerColor = colorScheme.surfaceContainerHigh,
+                        labelColor = colorScheme.onSurface,
+                        selectedContainerColor = colorScheme.primary,
+                        selectedLabelColor = colorScheme.onPrimary
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = isEndSelected,
-                        borderColor = Color.White.copy(alpha = 0.12f),
-                        selectedBorderColor = Color(0xFF8CD3FF)
+                        borderColor = colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        selectedBorderColor = colorScheme.primary
                     )
                 )
             }
@@ -621,7 +1169,7 @@ fun SleepTimerCard(
                     letterSpacing = 0.8.sp,
                     fontWeight = FontWeight.SemiBold
                 ),
-                color = Color.White.copy(alpha = 0.5f)
+                color = colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -651,13 +1199,13 @@ fun SleepTimerCard(
                         }
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF8CD3FF),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                        focusedLabelColor = Color(0xFF8CD3FF),
-                        unfocusedLabelColor = Color.White.copy(alpha = 0.6f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        cursorColor = Color(0xFF8CD3FF)
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outlineVariant,
+                        focusedLabelColor = colorScheme.primary,
+                        unfocusedLabelColor = colorScheme.onSurfaceVariant,
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface,
+                        cursorColor = colorScheme.primary
                     ),
                     shape = RoundedCornerShape(14.dp)
                 )
@@ -667,10 +1215,8 @@ fun SleepTimerCard(
                     enabled = canSet,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF8CD3FF),
-                        contentColor = Color(0xFF071E2E),
-                        disabledContainerColor = Color(0xFF22252A),
-                        disabledContentColor = Color.White.copy(alpha = 0.3f)
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
                     ),
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp)
                 ) {
@@ -691,11 +1237,11 @@ fun SleepTimerCard(
                             onClick = onAddFiveMinutes,
                             modifier = Modifier.weight(1f),
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, Color(0xFF8CD3FF).copy(alpha = 0.5f))
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f))
                         ) {
                             Text(
                                 text = "+5 min",
-                                color = Color(0xFF8CD3FF),
+                                color = colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -706,8 +1252,8 @@ fun SleepTimerCard(
                         modifier = Modifier.weight(1f),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF3E1C1C),
-                            contentColor = Color(0xFFFFB4AB)
+                            containerColor = colorScheme.errorContainer,
+                            contentColor = colorScheme.onErrorContainer
                         )
                     ) {
                         Text(
@@ -734,11 +1280,12 @@ fun SpotifyImportCard(
     val isImporting = importProgress is SpotifyImportProgress.FetchingSpotify ||
         importProgress is SpotifyImportProgress.MatchingTracks
 
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF161618),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f))
     ) {
         Column(
             modifier = Modifier
@@ -753,7 +1300,7 @@ fun SpotifyImportCard(
                 Surface(
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
-                    color = Color(0xFF1B382B)
+                    color = Color(0xFF1DB954).copy(alpha = 0.16f)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -774,13 +1321,13 @@ fun SpotifyImportCard(
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
                         ),
-                        color = Color.White
+                        color = colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "Paste a public Spotify playlist link to add it to your Library",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.65f)
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -808,7 +1355,7 @@ fun SpotifyImportCard(
                             Icon(
                                 imageVector = Icons.Rounded.Clear,
                                 contentDescription = "Clear",
-                                tint = Color.White.copy(alpha = 0.6f)
+                                tint = colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -816,9 +1363,9 @@ fun SpotifyImportCard(
                 enabled = !isImporting,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Color(0xFF1DB954),
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
+                    unfocusedBorderColor = colorScheme.outlineVariant,
+                    focusedTextColor = colorScheme.onSurface,
+                    unfocusedTextColor = colorScheme.onSurface,
                     cursorColor = Color(0xFF1DB954)
                 ),
                 shape = RoundedCornerShape(14.dp)
@@ -839,9 +1386,7 @@ fun SpotifyImportCard(
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xFF1DB954),
-                    contentColor = Color(0xFF031A0B),
-                    disabledContainerColor = Color(0xFF22252A),
-                    disabledContentColor = Color.White.copy(alpha = 0.3f)
+                    contentColor = Color(0xFF031A0B)
                 )
             ) {
                 Text(
@@ -857,13 +1402,13 @@ fun SpotifyImportCard(
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF1DB954),
-                        trackColor = Color.White.copy(alpha = 0.1f)
+                        trackColor = colorScheme.surfaceVariant
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Reading Spotify playlist...",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.75f)
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
                 is SpotifyImportProgress.MatchingTracks -> {
@@ -873,7 +1418,7 @@ fun SpotifyImportCard(
                         progress = { fraction },
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF1DB954),
-                        trackColor = Color.White.copy(alpha = 0.1f)
+                        trackColor = colorScheme.surfaceVariant
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -930,11 +1475,12 @@ fun YouTubePlaylistImportCard(
     val isImporting = importProgress is YouTubeImportProgress.FetchingPlaylist ||
         importProgress is YouTubeImportProgress.SavingTracks
 
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF161618),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f))
     ) {
         Column(
             modifier = Modifier
@@ -949,13 +1495,13 @@ fun YouTubePlaylistImportCard(
                 Surface(
                     modifier = Modifier.size(44.dp),
                     shape = CircleShape,
-                    color = Color(0xFF381B1B)
+                    color = MeowsicNavTokens.AppleRed.copy(alpha = 0.16f)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
                             contentDescription = "Import YouTube Music Playlist",
-                            tint = Color(0xFFFF0033),
+                            tint = MeowsicNavTokens.AppleRed,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -970,13 +1516,13 @@ fun YouTubePlaylistImportCard(
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
                         ),
-                        color = Color.White
+                        color = colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "Paste a YouTube or YouTube Music playlist link to add it to your Library",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.65f)
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1004,18 +1550,18 @@ fun YouTubePlaylistImportCard(
                             Icon(
                                 imageVector = Icons.Rounded.Clear,
                                 contentDescription = "Clear",
-                                tint = Color.White.copy(alpha = 0.6f)
+                                tint = colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 },
                 enabled = !isImporting,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFFFF0033),
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    cursorColor = Color(0xFFFF0033)
+                    focusedBorderColor = MeowsicNavTokens.AppleRed,
+                    unfocusedBorderColor = colorScheme.outlineVariant,
+                    focusedTextColor = colorScheme.onSurface,
+                    unfocusedTextColor = colorScheme.onSurface,
+                    cursorColor = MeowsicNavTokens.AppleRed
                 ),
                 shape = RoundedCornerShape(14.dp)
             )
@@ -1034,10 +1580,8 @@ fun YouTubePlaylistImportCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFFF0033),
-                    contentColor = Color.White,
-                    disabledContainerColor = Color(0xFF22252A),
-                    disabledContentColor = Color.White.copy(alpha = 0.3f)
+                    containerColor = MeowsicNavTokens.AppleRed,
+                    contentColor = Color.White
                 )
             ) {
                 Text(
@@ -1052,14 +1596,14 @@ fun YouTubePlaylistImportCard(
                     Spacer(modifier = Modifier.height(14.dp))
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFFFF0033),
-                        trackColor = Color.White.copy(alpha = 0.1f)
+                        color = MeowsicNavTokens.AppleRed,
+                        trackColor = colorScheme.surfaceVariant
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Loading YouTube Music playlist...",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.75f)
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
                 is YouTubeImportProgress.SavingTracks -> {
@@ -1068,14 +1612,14 @@ fun YouTubePlaylistImportCard(
                     LinearProgressIndicator(
                         progress = { fraction },
                         modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFFFF0033),
-                        trackColor = Color.White.copy(alpha = 0.1f)
+                        color = MeowsicNavTokens.AppleRed,
+                        trackColor = colorScheme.surfaceVariant
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Saving \"${progress.playlistName}\": ${progress.current} / ${progress.total} tracks",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.75f)
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
                 is YouTubeImportProgress.Completed -> {

@@ -18,7 +18,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,12 +42,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -97,22 +93,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.data.download.MeowsicDownloadManager
-import com.surya.meowsic.presentation.library.AddToPlaylistSheet
+import com.surya.meowsic.presentation.components.MeowsicAddToPlaylistOverlay
+import com.surya.meowsic.presentation.components.MeowsicFavouriteStarIcon
+import com.surya.meowsic.presentation.components.MeowsicIcons
+import com.surya.meowsic.presentation.components.MeowsicPlaylistPickerItem
 import com.surya.meowsic.presentation.library.LibraryViewModel
+import com.surya.meowsic.presentation.library.PlaylistNameDialog
 import com.surya.meowsic.presentation.search.RepeatMode
 import com.surya.meowsic.presentation.search.SearchViewModel
 import com.surya.meowsic.ui.glass.AutoScrollingText
-import com.surya.meowsic.ui.glass.GlassSlider
 import com.surya.meowsic.ui.glass.LocalAmbientPalette
-import com.surya.meowsic.ui.glass.LocalMeowsicBackdrop
+import com.surya.meowsic.ui.glass.formatDurationMs
 import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
-import com.surya.meowsic.ui.glass.MeowsicBackdropState
-import com.surya.meowsic.ui.glass.meowsicBackdropSource
-import com.surya.meowsic.ui.glass.meowsicLiquidGlass
-import com.surya.meowsic.ui.glass.rememberMeowsicBackdropState
+import com.surya.meowsic.ui.theme.Glass
 import com.surya.meowsic.ui.theme.LiquidGlassTokens
+import com.surya.meowsic.ui.theme.liquidGlassIconButton
+import com.surya.meowsic.ui.theme.liquidGlassPill
+import com.surya.meowsic.ui.theme.liquidGlassSheet
+import com.surya.meowsic.ui.theme.rim
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -148,9 +151,13 @@ fun FullScreenPlayer(
         libraryViewModel.isLiked(currentSong.id)
     }.collectAsState(initial = false)
     val playlists by libraryViewModel.playlistsWithCount.collectAsState()
+    val songIdsInAnyPlaylist by libraryViewModel.songIdsInAnyPlaylist.collectAsState()
+    val playlistIdsBySong by libraryViewModel.playlistIdsBySong.collectAsState()
+    val isInAnyPlaylist = currentSong.id in songIdsInAnyPlaylist
 
     var showQueueSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var showFullscreenLyrics by rememberSaveable { mutableStateOf(false) }
     var showRomanized by rememberSaveable { mutableStateOf(true) }
     val scrollState = rememberScrollState()
@@ -160,23 +167,49 @@ fun FullScreenPlayer(
     val context = LocalContext.current
     val downloadStates by viewModel.downloadStates.collectAsState()
     val downloadStatus = downloadStates[currentSong.id] ?: DownloadStatus.NotDownloaded
-    LaunchedEffect(Unit) { MeowsicDownloadManager.init(context) }
+    val sleepTimerState by viewModel.sleepTimerState.collectAsState()
+    val simpleUiEnabled by MeowsicSimpleUiPreferences.enabled.collectAsState()
+    val simpleUiVariant by MeowsicSimpleUiPreferences.variant.collectAsState()
+    LaunchedEffect(Unit) {
+        MeowsicDownloadManager.init(context)
+        MeowsicSimpleUiPreferences.init(context)
+    }
+
+    val handleDownloadClick: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        when (downloadStatus) {
+            is DownloadStatus.NotDownloaded,
+            is DownloadStatus.Failed -> {
+                MeowsicDownloadManager.downloadSong(context, currentSong, durationMs)
+                scope.launch {
+                    snackbarHostState.showSnackbar("Downloading \"${currentSong.title}\"...")
+                }
+            }
+            is DownloadStatus.Downloading -> {
+                MeowsicDownloadManager.cancelDownload(currentSong.id)
+                scope.launch {
+                    snackbarHostState.showSnackbar("Download cancelled")
+                }
+            }
+            is DownloadStatus.Downloaded -> {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Saved for offline listening")
+                }
+            }
+        }
+    }
 
     val palette = LocalAmbientPalette.current
     val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
-    val playerBackdrop = rememberMeowsicBackdropState()
+    val playerBackdrop = rememberLayerBackdrop()
+    val queueBackdrop = rememberLayerBackdrop()
     val backgroundArtworkUrl = remember(currentSong.thumbnailUrl, currentSong.id) {
         SearchViewModel.upgradeToHighResArtwork(currentSong.thumbnailUrl, currentSong.id)
     }
     val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    val animatedDragY by animateFloatAsState(
-        targetValue = dragOffsetY,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "playerDragY"
-    )
+    val isAnyPlayerOverlayOpen =
+        showQueueSheet || showAddToPlaylistSheet || showNewPlaylistDialog || showFullscreenLyrics
 
     val artworkScale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.92f,
@@ -187,37 +220,125 @@ fun FullScreenPlayer(
         label = "artworkScale"
     )
 
+    Box(modifier = modifier.fillMaxSize()) {
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                translationY = animatedDragY.coerceAtLeast(0f)
-            }
-            .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            )
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = { dragOffsetY = 0f },
-                    onDragEnd = {
-                        if (dragOffsetY > 160f) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDismiss()
-                        }
-                        dragOffsetY = 0f
-                    },
-                    onDragCancel = { dragOffsetY = 0f }
-                ) { change, dragAmount ->
-                    if (scrollState.value == 0 && (dragOffsetY + dragAmount >= 0f)) {
-                        change.consume()
-                        dragOffsetY += dragAmount
-                    }
+            .layerBackdrop(queueBackdrop)
+    ) {
+    if (simpleUiEnabled) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (simpleUiVariant) {
+                MeowsicSimpleUiVariant.SIMPLE_UI_1 -> {
+                    MeowsicSimpleImmersivePlayer(
+                        currentSong = currentSong,
+                        isPlaying = isPlaying,
+                        isResolving = isResolving,
+                        isBuffering = isBuffering,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        isShuffleEnabled = isShuffle,
+                        repeatMode = repeatMode,
+                        isFavorite = isLiked,
+                        downloadStatus = downloadStatus,
+                        onDismiss = onDismiss,
+                        onSeekTo = { viewModel.seekTo(it) },
+                        onPlayPause = { viewModel.togglePlayPause() },
+                        onPrevious = { viewModel.playPrevious() },
+                        onNext = { viewModel.playNext(true) },
+                        onShuffleToggle = { viewModel.toggleShuffle() },
+                        onRepeatToggle = { viewModel.toggleRepeat() },
+                        onFavoriteToggle = { libraryViewModel.toggleLike(currentSong) },
+                        onDownloadClick = handleDownloadClick,
+                        onAddToPlaylistClick = { showAddToPlaylistSheet = true },
+                        onOpenQueue = { showQueueSheet = true },
+                        onOpenLyrics = { showFullscreenLyrics = true },
+                        isInAnyPlaylist = isInAnyPlaylist,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                MeowsicSimpleUiVariant.SIMPLE_UI_2 -> {
+                    MeowsicSimpleClassicPlayer(
+                        currentSong = currentSong,
+                        isPlaying = isPlaying,
+                        isResolving = isResolving,
+                        isBuffering = isBuffering,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        isShuffleEnabled = isShuffle,
+                        repeatMode = repeatMode,
+                        isFavorite = isLiked,
+                        downloadStatus = downloadStatus,
+                        lyricsState = lyricsState,
+                        showRomanized = showRomanized,
+                        sleepTimerState = sleepTimerState,
+                        onDismiss = onDismiss,
+                        onSeekTo = { viewModel.seekTo(it) },
+                        onPlayPause = { viewModel.togglePlayPause() },
+                        onPrevious = { viewModel.playPrevious() },
+                        onNext = { viewModel.playNext(true) },
+                        onShuffleToggle = { viewModel.toggleShuffle() },
+                        onRepeatToggle = { viewModel.toggleRepeat() },
+                        onFavoriteToggle = { libraryViewModel.toggleLike(currentSong) },
+                        onDownloadClick = handleDownloadClick,
+                        onAddToPlaylistClick = { showAddToPlaylistSheet = true },
+                        onOpenQueue = { showQueueSheet = true },
+                        onOpenLyrics = { showFullscreenLyrics = true },
+                        onToggleRomanized = { showRomanized = !showRomanized },
+                        onRetryLyrics = { viewModel.retryLyrics() },
+                        onStartSleepTimer = { mins -> viewModel.startSleepTimer(mins) },
+                        onStartSleepTimerEndOfTrack = { viewModel.startSleepTimerEndOfTrack() },
+                        onAddFiveMinutesSleepTimer = { viewModel.addFiveMinutesToSleepTimer() },
+                        onCancelSleepTimer = { viewModel.cancelSleepTimer() },
+                        isInAnyPlaylist = isInAnyPlaylist,
+                        isOverlayOpen = isAnyPlayerOverlayOpen,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
-    ) {
-        // Sibling 0: Dynamic gradient + atmospheric album-art backdrop source (captured when Liquid Glass is ON)
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = navBarPadding + 16.dp)
+            )
+
+            FullscreenLyricsOverlayHost(
+                visible = showFullscreenLyrics,
+                song = currentSong,
+                lyricsState = lyricsState,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                isPlaying = isPlaying,
+                palette = palette,
+                showRomanized = showRomanized,
+                onToggleRomanized = { showRomanized = !showRomanized },
+                onSeekTo = { viewModel.seekTo(it) },
+                onPlayPause = { viewModel.togglePlayPause() },
+                onPrevious = { viewModel.playPrevious() },
+                onNext = { viewModel.playNext(true) },
+                onRetry = { viewModel.retryLyrics() },
+                onClose = { showFullscreenLyrics = false }
+            )
+        }
+    } else {
+        MeowsicSwipeDownDismissContainer(
+            enabled = !isAnyPlayerOverlayOpen,
+            onDismiss = onDismiss,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
+        // Sibling 0: Dynamic gradient + atmospheric album-art backdrop source
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -231,11 +352,7 @@ fun FullScreenPlayer(
                         )
                     )
                 )
-                .then(
-                    if (liquidGlassEnabled) {
-                        Modifier.meowsicBackdropSource(playerBackdrop)
-                    } else Modifier
-                )
+                .layerBackdrop(playerBackdrop)
         ) {
             if (liquidGlassEnabled) {
                 if (backgroundArtworkUrl.isNotBlank()) {
@@ -263,7 +380,7 @@ fun FullScreenPlayer(
         }
 
         // Sibling 1+: Foreground player controls & expandable sheets (NEVER nested inside playerBackdrop)
-        CompositionLocalProvider(LocalMeowsicBackdrop provides playerBackdrop) {
+        Box(modifier = Modifier.fillMaxSize()) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val viewportHeight = maxHeight
                 Column(
@@ -291,74 +408,58 @@ fun FullScreenPlayer(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onDismiss()
-                                },
-                                shape = CircleShape,
-                                color = if (liquidGlassEnabled) Color.Transparent else palette.onPrimaryContainer.copy(alpha = 0.12f),
+                            Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .then(
-                                        if (liquidGlassEnabled) {
-                                            Modifier.meowsicLiquidGlass(
-                                                backdropOverride = playerBackdrop,
-                                                shape = CircleShape,
-                                                cornerRadius = 22.dp,
-                                                blurRadius = 8.dp,
-                                                refractionHeight = 14.dp,
-                                                refractionAmount = 14.dp,
-                                                tintColor = Color(0xFF0C0C10).copy(alpha = 0.32f)
-                                            )
-                                        } else Modifier
+                                    .liquidGlassIconButton(
+                                        backdrop = playerBackdrop,
+                                        enabled = liquidGlassEnabled,
+                                        isDark = true,
                                     )
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onDismiss()
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "Collapse Player",
-                                        tint = if (liquidGlassEnabled) Color.White else palette.onPrimaryContainer
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Collapse Player",
+                                    tint = Color.White
+                                )
                             }
 
-                            Surface(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showQueueSheet = true
-                                },
-                                shape = CircleShape,
-                                color = if (liquidGlassEnabled) Color.Transparent else palette.onPrimaryContainer.copy(alpha = 0.12f),
-                                modifier = Modifier.then(
-                                    if (liquidGlassEnabled) {
-                                        Modifier.meowsicLiquidGlass(
-                                            backdropOverride = playerBackdrop,
-                                            shape = CircleShape,
-                                            cornerRadius = 22.dp,
-                                            blurRadius = 8.dp,
-                                            refractionHeight = 16.dp,
-                                            refractionAmount = 16.dp,
-                                            tintColor = Color(0xFF0C0C10).copy(alpha = 0.34f)
-                                        )
-                                    } else Modifier
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .liquidGlassPill(
+                                        backdrop = playerBackdrop,
+                                        enabled = liquidGlassEnabled,
+                                        isDark = true,
+                                    )
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showQueueSheet = true
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                         contentDescription = "Queue",
-                                        tint = if (liquidGlassEnabled) Color.White else palette.onPrimaryContainer,
+                                        tint = Color.White,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         text = "Playing Queue (${queue.size})",
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (liquidGlassEnabled) Color.White else palette.onPrimaryContainer
+                                        color = Color.White
                                     )
                                 }
                             }
@@ -481,134 +582,129 @@ fun FullScreenPlayer(
                 ) {
                     val isDownloaded = downloadStatus is DownloadStatus.Downloaded
                     val isDownloading = downloadStatus is DownloadStatus.Downloading
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            when (downloadStatus) {
-                                is DownloadStatus.NotDownloaded,
-                                is DownloadStatus.Failed -> {
-                                    MeowsicDownloadManager.downloadSong(context, currentSong, durationMs)
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Downloading \"${currentSong.title}\"...")
-                                    }
-                                }
-                                is DownloadStatus.Downloading -> {
-                                    MeowsicDownloadManager.cancelDownload(currentSong.id)
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Download cancelled")
-                                    }
-                                }
-                                is DownloadStatus.Downloaded -> {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Saved for offline listening")
-                                    }
-                                }
-                            }
-                        },
-                        shape = CircleShape,
-                        color = when {
-                            liquidGlassEnabled -> Color.Transparent
-                            isDownloaded -> palette.primary.copy(alpha = 0.24f)
-                            else -> palette.onPrimaryContainer.copy(alpha = 0.14f)
-                        },
+                    Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .then(
-                                if (liquidGlassEnabled) {
-                                    Modifier.meowsicLiquidGlass(
-                                        backdropOverride = playerBackdrop,
-                                        shape = CircleShape,
-                                        cornerRadius = 23.dp,
-                                        blurRadius = 8.dp,
-                                        refractionHeight = 12.dp,
-                                        refractionAmount = 12.dp,
-                                        tintColor = if (isDownloaded) {
-                                            palette.primary.copy(alpha = 0.28f)
-                                        } else {
-                                            Color(0xFF0C0C10).copy(alpha = 0.34f)
-                                        }
-                                    )
-                                } else Modifier
+                            .size(44.dp)
+                            .liquidGlassIconButton(
+                                backdrop = playerBackdrop,
+                                enabled = liquidGlassEnabled,
+                                isDark = true,
                             )
+                            .clip(CircleShape)
+                            .clickable(onClick = handleDownloadClick),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            val downloadContentTint = when {
-                                isDownloaded -> palette.primary
-                                liquidGlassEnabled -> Color.White
-                                else -> palette.onPrimaryContainer
+                        val downloadContentTint = if (isDownloaded) palette.primary else Color.White
+                        when (val status = downloadStatus) {
+                            is DownloadStatus.Downloading -> {
+                                CircularProgressIndicator(
+                                    progress = { status.progress.coerceIn(0f, 1f) },
+                                    strokeWidth = 2.5.dp,
+                                    color = palette.primary,
+                                    trackColor = Color.White.copy(alpha = 0.22f),
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
-                            when (val status = downloadStatus) {
-                                is DownloadStatus.Downloading -> {
-                                    CircularProgressIndicator(
-                                        progress = { status.progress.coerceIn(0f, 1f) },
-                                        strokeWidth = 2.5.dp,
-                                        color = palette.primary,
-                                        trackColor = palette.onPrimaryContainer.copy(alpha = 0.22f),
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                                is DownloadStatus.Downloaded -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DownloadDone,
-                                        contentDescription = "Downloaded for offline listening",
-                                        tint = palette.primary
-                                    )
-                                }
-                                else -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = if (isDownloading) "Cancel Download" else "Download for offline listening",
-                                        tint = downloadContentTint
-                                    )
-                                }
+                            is DownloadStatus.Downloaded -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.DownloadDone,
+                                    contentDescription = "Downloaded for offline listening",
+                                    tint = palette.primary
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = if (isDownloading) "Cancel Download" else "Download for offline listening",
+                                    tint = downloadContentTint
+                                )
                             }
                         }
                     }
 
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showAddToPlaylistSheet = true
-                        },
-                        shape = CircleShape,
-                        color = if (liquidGlassEnabled) Color.Transparent else palette.onPrimaryContainer.copy(alpha = 0.14f),
+                    Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .then(
-                                if (liquidGlassEnabled) {
-                                    Modifier.meowsicLiquidGlass(
-                                        backdropOverride = playerBackdrop,
-                                        shape = CircleShape,
-                                        cornerRadius = 23.dp,
-                                        blurRadius = 8.dp,
-                                        refractionHeight = 12.dp,
-                                        refractionAmount = 12.dp,
-                                        tintColor = Color(0xFF0C0C10).copy(alpha = 0.34f)
-                                    )
-                                } else Modifier
+                            .size(44.dp)
+                            .liquidGlassIconButton(
+                                backdrop = playerBackdrop,
+                                enabled = liquidGlassEnabled,
+                                isDark = true,
                             )
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showAddToPlaylistSheet = true
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                contentDescription = "Add to Playlist",
-                                tint = if (liquidGlassEnabled) Color.White else palette.onPrimaryContainer
-                            )
-                        }
+                        Icon(
+                            imageVector = if (isInAnyPlaylist) {
+                                MeowsicIcons.AddedToPlaylistCheckCircle
+                            } else {
+                                MeowsicIcons.AddToPlaylistCircle
+                            },
+                            contentDescription = if (isInAnyPlaylist) "Added to playlist" else "Add to playlist",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 4. Meowsic WavyMusicSlider Seek Bar
-            GlassSlider(
-                positionMs = positionMs,
-                durationMs = durationMs,
-                palette = palette,
-                onSeek = { viewModel.seekTo(it) },
-                isPlaying = isPlaying
-            )
+            // 4. Meowsic Player Seekbar (Bar, Wavy, Slim, Squiggly)
+            val safeDuration = durationMs.coerceAtLeast(1L)
+            var isScrubbing by remember(currentSong.id) { mutableStateOf(false) }
+            var scrubFraction by remember(currentSong.id) { mutableFloatStateOf(0f) }
+            val liveFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+            LaunchedEffect(liveFraction, isScrubbing) {
+                if (!isScrubbing) {
+                    scrubFraction = liveFraction
+                }
+            }
+            val displayedMs = if (isScrubbing) {
+                (scrubFraction * safeDuration).toLong()
+            } else {
+                positionMs.coerceAtLeast(0L)
+            }
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                MeowsicPlayerSeekbar(
+                    value = scrubFraction,
+                    valueRange = 0f..1f,
+                    isPlaying = isPlaying,
+                    activeColor = palette.primary,
+                    inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+                    onValueChange = { frac ->
+                        isScrubbing = true
+                        scrubFraction = frac.coerceIn(0f, 1f)
+                    },
+                    onValueChangeFinished = {
+                        val targetMs = (scrubFraction * safeDuration).toLong()
+                        isScrubbing = false
+                        viewModel.seekTo(targetMs)
+                    }
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatDurationMs(displayedMs),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (durationMs > 0L) formatDurationMs(durationMs) else "--:--",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -678,48 +774,86 @@ fun FullScreenPlayer(
                 )
         )
 
-        AnimatedVisibility(
+        FullscreenLyricsOverlayHost(
             visible = showFullscreenLyrics,
-            enter = fadeIn() + slideInVertically { it / 6 },
-            exit = fadeOut() + slideOutVertically { it / 6 }
-        ) {
-            MeowsicFullscreenLyricsOverlay(
-                song = currentSong,
-                lyricsState = lyricsState,
-                currentPositionMs = positionMs,
-                durationMs = durationMs,
-                isPlaying = isPlaying,
-                palette = palette,
-                showRomanized = showRomanized,
-                onToggleRomanized = { showRomanized = !showRomanized },
-                onSeekTo = { viewModel.seekTo(it) },
-                onPlayPause = { viewModel.togglePlayPause() },
-                onPrevious = { viewModel.playPrevious() },
-                onNext = { viewModel.playNext(true) },
-                onRetry = { viewModel.retryLyrics() },
-                onClose = { showFullscreenLyrics = false }
+            song = currentSong,
+            lyricsState = lyricsState,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            isPlaying = isPlaying,
+            palette = palette,
+            showRomanized = showRomanized,
+            onToggleRomanized = { showRomanized = !showRomanized },
+            onSeekTo = { viewModel.seekTo(it) },
+            onPlayPause = { viewModel.togglePlayPause() },
+            onPrevious = { viewModel.playPrevious() },
+            onNext = { viewModel.playNext(true) },
+            onRetry = { viewModel.retryLyrics() },
+            onClose = { showFullscreenLyrics = false }
+        )
+        }
+        }
+    }
+    }
+    }
+
+    // Sibling In-Window Playing Queue Overlay (blurs & refracts live backdrop across all 3 player modes)
+    MeowsicPlayingQueueOverlay(
+        visible = showQueueSheet,
+        queue = queue,
+        currentSongId = currentSong.id,
+        currentIndex = currentIndex,
+        isLiquidGlassEnabled = liquidGlassEnabled,
+        liquidGlassSheetModifier = { mod, _ ->
+            mod.liquidGlassSheet(
+                backdrop = queueBackdrop,
+                enabled = liquidGlassEnabled,
+                isDark = true,
+                cornerRadius = 28.dp
+            )
+        },
+        onDismiss = { showQueueSheet = false },
+        onSongClick = { clickedSong, _ ->
+            viewModel.playSong(clickedSong, queue)
+            showQueueSheet = false
+        },
+        formatDuration = { it.duration }
+    )
+
+    val activeSongPlaylistIds = playlistIdsBySong[currentSong.id].orEmpty()
+    val pickerPlaylists = remember(playlists, activeSongPlaylistIds) {
+        playlists.map { item ->
+            val idStr = item.playlist.id.toString()
+            MeowsicPlaylistPickerItem(
+                id = idStr,
+                name = item.playlist.name,
+                songCount = item.songCount,
+                containsSong = idStr in activeSongPlaylistIds
             )
         }
-        }
     }
-
-    if (showQueueSheet) {
-        QueueBottomSheet(
-            queue = queue,
-            currentIndex = currentIndex,
-            palette = palette,
-            onSongClick = { clickedSong ->
-                viewModel.playSong(clickedSong, queue)
-            },
-            onDismiss = { showQueueSheet = false }
-        )
-    }
-
-    if (showAddToPlaylistSheet) {
-        AddToPlaylistSheet(
-            song = currentSong,
-            playlists = playlists,
-            onAddToPlaylist = { playlistId ->
+    MeowsicAddToPlaylistOverlay(
+        song = if (showAddToPlaylistSheet) currentSong else null,
+        playlists = pickerPlaylists,
+        isLiquidGlassEnabled = liquidGlassEnabled,
+        liquidGlassSheetModifier = { mod, _ ->
+            mod.liquidGlassSheet(
+                backdrop = queueBackdrop,
+                enabled = liquidGlassEnabled,
+                isDark = true,
+                cornerRadius = 28.dp
+            )
+        },
+        onDismiss = { showAddToPlaylistSheet = false },
+        onCreateNewPlaylistClick = { showNewPlaylistDialog = true },
+        onPlaylistClick = { playlistIdStr, alreadyContainsSong ->
+            val playlistId = playlistIdStr.toLongOrNull() ?: return@MeowsicAddToPlaylistOverlay
+            if (alreadyContainsSong) {
+                libraryViewModel.removeSongFromPlaylist(playlistId, currentSong.id)
+                scope.launch {
+                    snackbarHostState.showSnackbar("Removed from playlist")
+                }
+            } else {
                 libraryViewModel.addSongToPlaylist(playlistId, currentSong) { added ->
                     scope.launch {
                         snackbarHostState.showSnackbar(
@@ -728,16 +862,67 @@ fun FullScreenPlayer(
                     }
                 }
                 showAddToPlaylistSheet = false
-            },
-            onDismiss = { showAddToPlaylistSheet = false },
-            onCreatePlaylist = { newName ->
+            }
+        }
+    )
+    }
+
+    if (showNewPlaylistDialog) {
+        PlaylistNameDialog(
+            title = "New Playlist",
+            initialValue = "",
+            onDismiss = { showNewPlaylistDialog = false },
+            onConfirm = { newName ->
+                showNewPlaylistDialog = false
+                showAddToPlaylistSheet = false
                 scope.launch {
                     val newId = libraryViewModel.createPlaylist(newName, null)
                     libraryViewModel.addSongToPlaylist(newId, currentSong) {}
                     snackbarHostState.showSnackbar("Created '$newName' & added song")
                 }
-                showAddToPlaylistSheet = false
             }
+        )
+    }
+}
+
+@Composable
+private fun FullscreenLyricsOverlayHost(
+    visible: Boolean,
+    song: com.surya.meowsic.domain.Song,
+    lyricsState: com.surya.meowsic.data.lyrics.LyricsUiState,
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    palette: LiquidGlassTokens.AmbientPalette,
+    showRomanized: Boolean,
+    onToggleRomanized: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onRetry: () -> Unit,
+    onClose: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + slideInVertically { it / 6 },
+        exit = fadeOut() + slideOutVertically { it / 6 }
+    ) {
+        MeowsicFullscreenLyricsOverlay(
+            song = song,
+            lyricsState = lyricsState,
+            currentPositionMs = positionMs,
+            durationMs = durationMs,
+            isPlaying = isPlaying,
+            palette = palette,
+            showRomanized = showRomanized,
+            onToggleRomanized = onToggleRomanized,
+            onSeekTo = onSeekTo,
+            onPlayPause = onPlayPause,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onRetry = onRetry,
+            onClose = onClose
         )
     }
 }
@@ -750,7 +935,7 @@ private fun MeowsicAnimatedPlaybackControls(
     isPlaying: Boolean,
     palette: LiquidGlassTokens.AmbientPalette,
     liquidGlassEnabled: Boolean,
-    playerBackdrop: MeowsicBackdropState,
+    playerBackdrop: Backdrop,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -820,23 +1005,14 @@ private fun MeowsicAnimatedPlaybackControls(
             modifier = Modifier
                 .weight(prevWeight)
                 .fillMaxHeight()
-                .then(
-                    if (liquidGlassEnabled) {
-                        Modifier.meowsicLiquidGlass(
-                            backdropOverride = playerBackdrop,
-                            shape = CircleShape,
-                            cornerRadius = 43.dp,
-                            blurRadius = 8.dp,
-                            refractionHeight = 16.dp,
-                            refractionAmount = 16.dp,
-                            tintColor = palette.secondary.copy(alpha = 0.28f)
-                        )
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(palette.secondary)
-                    }
+                .liquidGlassIconButton(
+                    backdrop = playerBackdrop,
+                    enabled = liquidGlassEnabled,
+                    isDark = true,
+                    lensHeight = 10.dp,
+                    lensAmount = 20.dp,
                 )
+                .clip(CircleShape)
                 .clickable {
                     lastClicked = LastClickedControl.PREVIOUS
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -847,7 +1023,7 @@ private fun MeowsicAnimatedPlaybackControls(
             Icon(
                 imageVector = Icons.Rounded.SkipPrevious,
                 contentDescription = "Previous",
-                tint = if (liquidGlassEnabled) Color.White else Color(0xFF281020),
+                tint = Color.White,
                 modifier = Modifier.size(34.dp)
             )
         }
@@ -858,23 +1034,15 @@ private fun MeowsicAnimatedPlaybackControls(
             modifier = Modifier
                 .weight(playWeight)
                 .fillMaxHeight()
-                .then(
-                    if (liquidGlassEnabled) {
-                        Modifier.meowsicLiquidGlass(
-                            backdropOverride = playerBackdrop,
-                            shape = playShape,
-                            cornerRadius = playCorner,
-                            blurRadius = 8.dp,
-                            refractionHeight = 18.dp,
-                            refractionAmount = 18.dp,
-                            tintColor = palette.primary.copy(alpha = 0.42f)
-                        )
-                    } else {
-                        Modifier
-                            .clip(playShape)
-                            .background(palette.primary)
-                    }
+                .liquidGlassPill(
+                    backdrop = playerBackdrop,
+                    enabled = liquidGlassEnabled,
+                    isDark = true,
+                    shape = playShape,
+                    lensHeight = 10.dp,
+                    lensAmount = 20.dp,
                 )
+                .clip(playShape)
                 .clickable {
                     lastClicked = LastClickedControl.PLAY_PAUSE
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -890,7 +1058,7 @@ private fun MeowsicAnimatedPlaybackControls(
                 Icon(
                     imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (playing) "Pause" else "Play",
-                    tint = if (liquidGlassEnabled) Color.White else palette.onPrimary,
+                    tint = Color.White,
                     modifier = Modifier.size(38.dp)
                 )
             }
@@ -901,23 +1069,14 @@ private fun MeowsicAnimatedPlaybackControls(
             modifier = Modifier
                 .weight(nextWeight)
                 .fillMaxHeight()
-                .then(
-                    if (liquidGlassEnabled) {
-                        Modifier.meowsicLiquidGlass(
-                            backdropOverride = playerBackdrop,
-                            shape = CircleShape,
-                            cornerRadius = 43.dp,
-                            blurRadius = 8.dp,
-                            refractionHeight = 16.dp,
-                            refractionAmount = 16.dp,
-                            tintColor = palette.secondary.copy(alpha = 0.28f)
-                        )
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(palette.secondary)
-                    }
+                .liquidGlassIconButton(
+                    backdrop = playerBackdrop,
+                    enabled = liquidGlassEnabled,
+                    isDark = true,
+                    lensHeight = 10.dp,
+                    lensAmount = 20.dp,
                 )
+                .clip(CircleShape)
                 .clickable {
                     lastClicked = LastClickedControl.NEXT
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -928,7 +1087,7 @@ private fun MeowsicAnimatedPlaybackControls(
             Icon(
                 imageVector = Icons.Rounded.SkipNext,
                 contentDescription = "Next",
-                tint = if (liquidGlassEnabled) Color.White else Color(0xFF281020),
+                tint = Color.White,
                 modifier = Modifier.size(34.dp)
             )
         }
@@ -945,7 +1104,7 @@ private fun MeowsicBottomToggleRow(
     isFavorite: Boolean,
     palette: LiquidGlassTokens.AmbientPalette,
     liquidGlassEnabled: Boolean,
-    playerBackdrop: MeowsicBackdropState,
+    playerBackdrop: Backdrop,
     onShuffleToggle: () -> Unit,
     onRepeatToggle: () -> Unit,
     onFavoriteToggle: () -> Unit
@@ -953,47 +1112,20 @@ private fun MeowsicBottomToggleRow(
     val haptic = LocalHapticFeedback.current
     val isRepeatActive = repeatMode != RepeatMode.OFF
 
-    val leftSegmentShape = remember {
-        RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 10.dp, bottomEnd = 10.dp)
-    }
-    val middleSegmentShape = remember {
-        RoundedCornerShape(10.dp)
-    }
-    val rightSegmentShape = remember {
-        RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 20.dp, bottomEnd = 20.dp)
-    }
+    val pillShape = RoundedCornerShape(percent = 50)
+    val selectedSegColor = Glass.CapsuleFill
+    val unselectedSegColor = Color.Transparent
 
-    val selectedSegColor = if (liquidGlassEnabled) {
-        palette.primary.copy(alpha = 0.36f)
-    } else {
-        palette.primaryContainer
-    }
-    val unselectedSegColor = if (liquidGlassEnabled) {
-        Color.White.copy(alpha = 0.04f)
-    } else {
-        Color.White.copy(alpha = 0.06f)
-    }
-
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(58.dp)
-            .then(
-                if (liquidGlassEnabled) {
-                    Modifier.meowsicLiquidGlass(
-                        backdropOverride = playerBackdrop,
-                        shape = RoundedCornerShape(24.dp),
-                        cornerRadius = 24.dp,
-                        blurRadius = 10.dp,
-                        refractionHeight = 18.dp,
-                        refractionAmount = 18.dp,
-                        tintColor = Color(0xFF0C0C10).copy(alpha = 0.34f)
-                    )
-                } else Modifier
-            ),
-        shape = RoundedCornerShape(24.dp),
-        color = if (liquidGlassEnabled) Color.Transparent else Color.Black.copy(alpha = 0.28f),
-        border = if (liquidGlassEnabled) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+            .liquidGlassPill(
+                backdrop = playerBackdrop,
+                enabled = liquidGlassEnabled,
+                isDark = true,
+                shape = pillShape,
+            )
     ) {
         Row(
             modifier = Modifier
@@ -1005,10 +1137,9 @@ private fun MeowsicBottomToggleRow(
             MeowsicConcentricToggleSegment(
                 modifier = Modifier.weight(1f),
                 selected = isShuffleEnabled,
-                shape = leftSegmentShape,
+                shape = pillShape,
                 selectedContainerColor = selectedSegColor,
                 unselectedContainerColor = unselectedSegColor,
-                showGlassBorder = liquidGlassEnabled,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onShuffleToggle()
@@ -1017,11 +1148,7 @@ private fun MeowsicBottomToggleRow(
                 Icon(
                     imageVector = Icons.Rounded.Shuffle,
                     contentDescription = "Shuffle",
-                    tint = when {
-                        liquidGlassEnabled && isShuffleEnabled -> Color.White
-                        isShuffleEnabled -> palette.onPrimaryContainer
-                        else -> Color.White.copy(alpha = 0.78f)
-                    },
+                    tint = if (isShuffleEnabled) Color.White else Color.White.copy(alpha = 0.78f),
                     modifier = Modifier.size(23.dp)
                 )
             }
@@ -1029,10 +1156,9 @@ private fun MeowsicBottomToggleRow(
             MeowsicConcentricToggleSegment(
                 modifier = Modifier.weight(1f),
                 selected = isRepeatActive,
-                shape = middleSegmentShape,
+                shape = pillShape,
                 selectedContainerColor = selectedSegColor,
                 unselectedContainerColor = unselectedSegColor,
-                showGlassBorder = liquidGlassEnabled,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onRepeatToggle()
@@ -1045,11 +1171,7 @@ private fun MeowsicBottomToggleRow(
                 Icon(
                     imageVector = repeatIcon,
                     contentDescription = "Repeat",
-                    tint = when {
-                        liquidGlassEnabled && isRepeatActive -> Color.White
-                        isRepeatActive -> palette.onPrimaryContainer
-                        else -> Color.White.copy(alpha = 0.78f)
-                    },
+                    tint = if (isRepeatActive) Color.White else Color.White.copy(alpha = 0.78f),
                     modifier = Modifier.size(23.dp)
                 )
             }
@@ -1057,20 +1179,17 @@ private fun MeowsicBottomToggleRow(
             MeowsicConcentricToggleSegment(
                 modifier = Modifier.weight(1f),
                 selected = isFavorite,
-                shape = rightSegmentShape,
+                shape = pillShape,
                 selectedContainerColor = selectedSegColor,
                 unselectedContainerColor = unselectedSegColor,
-                showGlassBorder = liquidGlassEnabled,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onFavoriteToggle()
                 }
             ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = "Favorite",
-                    tint = if (isFavorite) palette.secondary else Color.White.copy(alpha = 0.78f),
-                    modifier = Modifier.size(23.dp)
+                MeowsicFavouriteStarIcon(
+                    isFavourite = isFavorite,
+                    size = 23.dp
                 )
             }
         }
@@ -1083,7 +1202,6 @@ private fun MeowsicConcentricToggleSegment(
     shape: RoundedCornerShape,
     selectedContainerColor: Color,
     unselectedContainerColor: Color,
-    showGlassBorder: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
@@ -1099,8 +1217,8 @@ private fun MeowsicConcentricToggleSegment(
             .clip(shape)
             .background(bgColor)
             .then(
-                if (showGlassBorder && selected) {
-                    Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), shape)
+                if (selected) {
+                    Modifier.rim(shape, isDark = true)
                 } else Modifier
             )
             .clickable(onClick = onClick),

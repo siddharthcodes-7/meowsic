@@ -1,13 +1,12 @@
 package com.surya.meowsic.presentation.player
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,18 +18,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.ripple
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,28 +33,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.Backdrop
+import com.surya.meowsic.presentation.components.MeowsicIcons
 import com.surya.meowsic.presentation.search.SearchViewModel
 import com.surya.meowsic.presentation.search.SongThumbnailImage
-import com.surya.meowsic.ui.glass.AutoScrollingText
-import com.surya.meowsic.ui.glass.LocalAmbientPalette
 import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
-import com.surya.meowsic.ui.glass.meowsicLiquidGlass
-
-private val MiniPlayerHeight = 64.dp
+import com.surya.meowsic.ui.glass.liquidInteractivePress
+import com.surya.meowsic.ui.theme.BarSize
+import com.surya.meowsic.ui.theme.Glass
+import com.surya.meowsic.ui.theme.LocalMeowsicDarkTheme
+import com.surya.meowsic.ui.theme.MeowsicNavTokens
+import com.surya.meowsic.ui.theme.liquidGlassPill
+import com.surya.meowsic.ui.theme.trailingFade
 
 /**
- * Meowsic MiniPlayer: Unified mini player content component
+ * Meowsic MiniPlayer: Compact Liquid Glass pill with rounded-square artwork, trailing fade marquee, and 48dp controls.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MiniPlayer(
     viewModel: SearchViewModel,
+    backdrop: Backdrop,
     modifier: Modifier = Modifier,
     onOpenFullScreen: () -> Unit = { viewModel.openFullScreen() }
 ) {
@@ -72,64 +71,34 @@ fun MiniPlayer(
     val isBuffering by viewModel.isBuffering.collectAsState()
 
     val currentSong = song ?: return
-    val palette = LocalAmbientPalette.current
     val haptic = LocalHapticFeedback.current
+    val isDark = LocalMeowsicDarkTheme.current
     val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
 
     val isPreparingPlayback = isResolving || isBuffering
     val controlsEnabled = !isResolving
 
-    val previousInteraction = remember { MutableInteractionSource() }
-    val playPauseInteraction = remember { MutableInteractionSource() }
-    val nextInteraction = remember { MutableInteractionSource() }
-    val miniPlayerIndication = remember { ripple(bounded = false) }
-
-    val containerBg by animateColorAsState(
-        targetValue = palette.primaryContainer.copy(alpha = 1f),
-        animationSpec = tween(400),
-        label = "miniPlayerBg"
-    )
-    val playButtonBg by animateColorAsState(
-        targetValue = palette.primary.copy(alpha = 1f),
-        animationSpec = tween(400),
-        label = "miniPlayerPlayBg"
-    )
-    val playButtonIcon by animateColorAsState(
-        targetValue = palette.onPrimary.copy(alpha = 1f),
-        animationSpec = tween(400),
-        label = "miniPlayerPlayIcon"
-    )
-    val contentTextColor by animateColorAsState(
-        targetValue = palette.onPrimaryContainer.copy(alpha = 1f),
-        animationSpec = tween(400),
-        label = "miniPlayerContent"
-    )
+    val resolvedTextColor = if (isDark) MeowsicNavTokens.TextPrimary else MeowsicNavTokens.LightTextPrimary
+    val resolvedArtistColor = if (isDark) MeowsicNavTokens.TextSecondary else MeowsicNavTokens.LightTextSecondary
+    val pillShape = RoundedCornerShape(percent = 50)
 
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var verticalDrag by remember { mutableFloatStateOf(0f) }
 
-    val pillShape = if (liquidGlassEnabled) RoundedCornerShape(28.dp) else RoundedCornerShape(32.dp)
-    val resolvedTextColor = if (liquidGlassEnabled) Color.White else contentTextColor
-    val glassCircleBg = Color.White.copy(alpha = 0.14f)
-    val glassCircleBorder = Color.White.copy(alpha = 0.26f)
-
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(MiniPlayerHeight)
-            .then(
-                if (liquidGlassEnabled) {
-                    Modifier.meowsicLiquidGlass(
-                        shape = pillShape,
-                        cornerRadius = 28.dp,
-                        blurRadius = 8.dp,
-                        refractionHeight = 20.dp,
-                        refractionAmount = 20.dp,
-                        chromaticAberration = true,
-                        tintColor = Color(0xFF0B0B10).copy(alpha = 0.42f)
-                    )
-                } else Modifier
+            .height(BarSize.MiniHeight)
+            .liquidGlassPill(
+                backdrop = backdrop,
+                enabled = liquidGlassEnabled,
+                isDark = isDark,
+                blurRadius = Glass.MiniPlayerBlurRadius,
+                scrim = Glass.miniPlayerScrim(isDark = isDark),
+                lensHeight = Glass.LensHeight,
+                lensAmount = Glass.LensAmount,
             )
+            .liquidInteractivePress(enabled = liquidGlassEnabled)
             .clip(pillShape)
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -167,157 +136,103 @@ fun MiniPlayer(
                     change.consume()
                     verticalDrag += dragAmount
                 }
-            },
-        shape = pillShape,
-        color = if (liquidGlassEnabled) Color.Transparent else containerBg,
-        tonalElevation = 0.dp,
-        shadowElevation = if (liquidGlassEnabled) 0.dp else 10.dp
+            }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (liquidGlassEnabled) Modifier else Modifier.background(containerBg))
-                .padding(start = 10.dp, end = 12.dp),
+                .padding(start = BarSize.MiniPadStart, end = BarSize.NavInset),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            // 1. Rounded-Square Album Art (40dp, 10dp radius)
+            Box(
+                modifier = Modifier
+                    .size(BarSize.MiniArt)
+                    .clip(RoundedCornerShape(BarSize.MiniArtRadius))
+                    .background(Glass.flatFill(isDark)),
+                contentAlignment = Alignment.Center
+            ) {
                 key(currentSong.id) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF1F242A))
-                    ) {
-                        SongThumbnailImage(
-                            thumbnailUrl = currentSong.thumbnailUrl,
-                            videoId = currentSong.id,
-                            contentDescription = currentSong.title,
-                            iconTint = resolvedTextColor,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    SongThumbnailImage(
+                        thumbnailUrl = currentSong.thumbnailUrl,
+                        videoId = currentSong.id,
+                        contentDescription = currentSong.title,
+                        iconTint = resolvedTextColor,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
                 if (isPreparingPlayback) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
-                        color = if (liquidGlassEnabled) Color.White else playButtonBg
+                        color = resolvedTextColor
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(BarSize.MiniPadStart))
 
+            // 2. Single-line trailing-fade marquee Title & Artist (no leading edge fade)
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .clipToBounds()
+                    .trailingFade(),
                 verticalArrangement = Arrangement.Center
             ) {
-                val titleStyle = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp
-                )
-                val artistStyle = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 13.sp,
-                    letterSpacing = 0.sp
-                )
-
-                AutoScrollingText(
+                Text(
                     text = if (isResolving) "Preparing playback…" else currentSong.title,
-                    style = titleStyle,
-                    color = resolvedTextColor
+                    color = resolvedTextColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        initialDelayMillis = 1500
+                    )
                 )
-                AutoScrollingText(
+                Text(
                     text = if (isResolving) "Loading audio…" else currentSong.artist,
-                    style = artistStyle,
-                    color = resolvedTextColor.copy(alpha = if (liquidGlassEnabled) 0.78f else 0.72f)
+                    color = resolvedArtistColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            // Previous Button (36.dp circle)
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(if (liquidGlassEnabled) glassCircleBg else playButtonIcon)
-                    .then(
-                        if (liquidGlassEnabled) Modifier.border(1.dp, glassCircleBorder, CircleShape) else Modifier
-                    )
-                    .clickable(
-                        interactionSource = previousInteraction,
-                        indication = miniPlayerIndication,
-                        enabled = controlsEnabled
-                    ) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.playPrevious()
-                    },
-                contentAlignment = Alignment.Center
+            // 3. Borderless Play / Pause (24dp glyph inside 48dp tap target)
+            IconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.togglePlayPause()
+                },
+                enabled = controlsEnabled,
+                modifier = Modifier.size(BarSize.TapTarget)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
-                    contentDescription = "Previous",
-                    tint = if (liquidGlassEnabled) Color.White else playButtonBg,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            // Play / Pause Button (36.dp circle)
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(if (liquidGlassEnabled) Color.White.copy(alpha = 0.22f) else playButtonBg)
-                    .then(
-                        if (liquidGlassEnabled) Modifier.border(1.dp, Color.White.copy(alpha = 0.34f), CircleShape) else Modifier
-                    )
-                    .clickable(
-                        interactionSource = playPauseInteraction,
-                        indication = miniPlayerIndication,
-                        enabled = controlsEnabled
-                    ) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.togglePlayPause()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    imageVector = if (isPlaying) MeowsicIcons.RoundedPause else MeowsicIcons.RoundedPlay,
                     contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = if (liquidGlassEnabled) Color.White else playButtonIcon,
-                    modifier = Modifier.size(22.dp)
+                    tint = resolvedTextColor,
+                    modifier = Modifier.size(BarSize.IconSize)
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            // Next Button (36.dp circle)
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(if (liquidGlassEnabled) glassCircleBg else playButtonIcon)
-                    .then(
-                        if (liquidGlassEnabled) Modifier.border(1.dp, glassCircleBorder, CircleShape) else Modifier
-                    )
-                    .clickable(
-                        interactionSource = nextInteraction,
-                        indication = miniPlayerIndication,
-                        enabled = controlsEnabled
-                    ) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.playNext(true)
-                    },
-                contentAlignment = Alignment.Center
+            // 4. Borderless Connected Double-Triangle Forward (24dp glyph inside 48dp tap target)
+            IconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.playNext(true)
+                },
+                enabled = controlsEnabled,
+                modifier = Modifier.size(BarSize.TapTarget)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = "Next",
-                    tint = if (liquidGlassEnabled) Color.White else playButtonBg,
-                    modifier = Modifier.size(22.dp)
+                    imageVector = MeowsicIcons.ConnectedForward,
+                    contentDescription = "Next track",
+                    tint = resolvedTextColor,
+                    modifier = Modifier.size(BarSize.IconSize)
                 )
             }
         }

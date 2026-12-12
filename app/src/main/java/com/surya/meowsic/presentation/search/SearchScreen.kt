@@ -1,12 +1,8 @@
 package com.surya.meowsic.presentation.search
 
-import android.app.Activity
-import android.content.Intent
-import android.speech.RecognizerIntent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
@@ -22,23 +18,18 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import com.surya.meowsic.presentation.components.MeowsicIcons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Search
@@ -66,14 +57,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,12 +73,8 @@ import com.surya.meowsic.domain.Song
 import com.surya.meowsic.presentation.library.AddToPlaylistSheet
 import com.surya.meowsic.presentation.library.LibraryViewModel
 import com.surya.meowsic.ui.glass.AutoScrollingText
-import com.surya.meowsic.ui.glass.LocalAmbientPalette
-import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
 import com.surya.meowsic.ui.glass.PlayingEqIcon
-import com.surya.meowsic.ui.glass.meowsicBackdropSource
-import com.surya.meowsic.ui.glass.meowsicLiquidGlass
-import com.surya.meowsic.ui.glass.rememberMeowsicBackdropState
+import com.surya.meowsic.ui.theme.barsBottomPadding
 import kotlinx.coroutines.launch
 
 @Composable
@@ -118,54 +102,26 @@ fun SearchScreen(
     val scope = rememberCoroutineScope()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    val voiceSearchLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { activityResult ->
-        if (activityResult.resultCode == Activity.RESULT_OK) {
-            val spokenText = activityResult.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-                .orEmpty()
-            if (spokenText.isNotBlank()) {
-                focusManager.clearFocus()
-                viewModel.onSearchQueryChanged(spokenText)
-                viewModel.clearSuggestions()
-                viewModel.searchYouTube(spokenText)
-            }
-        }
-    }
-
     val categoryRows = remember(browseCategories) { browseCategories.chunked(2) }
     val showTypingOverlay = query.isNotBlank() && !isSearching && (textSuggestions.isNotEmpty() || liveSongs.isNotEmpty())
-    val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
-    val palette = LocalAmbientPalette.current
-    val searchBackdrop = rememberMeowsicBackdropState()
-    val listTopPadding = if (liquidGlassEnabled) statusBarTop + 80.dp else 0.dp
+    val listTopPadding = statusBarTop + 74.dp
+    val listBottomPadding by animateDpAsState(
+        targetValue = barsBottomPadding(currentSong != null),
+        label = "searchListBottomPad"
+    )
+    val snackbarBottomPadding = listBottomPadding
+    val colorScheme = MaterialTheme.colorScheme
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Sibling 1: Scrolling Search Content (captured into searchBackdrop when Liquid Glass is ON)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colorScheme.background)
+    ) {
+        // Scrolling Search Content (recorded into the single shared root backdrop in MainActivity)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (liquidGlassEnabled) {
-                        Modifier
-                            .background(Color(0xFF0E0918))
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        palette.surfaceContainerHigh,
-                                        MaterialTheme.colorScheme.background,
-                                        Color(0xFF0E0918)
-                                    )
-                                )
-                            )
-                            .meowsicBackdropSource(searchBackdrop)
-                    } else {
-                        Modifier.padding(top = statusBarTop + 80.dp)
-                    }
-                )
+                .background(colorScheme.background)
         ) {
             when {
                 isSearching -> {
@@ -175,7 +131,7 @@ fun SearchScreen(
                             .padding(top = listTopPadding),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        CircularProgressIndicator(color = colorScheme.primary)
                     }
                 }
 
@@ -183,13 +139,13 @@ fun SearchScreen(
                     // Idle State: Recents + 2-Column Browse Categories Grid
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = listTopPadding, bottom = 180.dp)
+                        contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding)
                     ) {
                         if (recentSearchSongs.isNotEmpty()) {
                             item(key = "recents_header") {
                                 Text(
                                     text = "Recents",
-                                    color = Color.White,
+                                    color = colorScheme.onBackground,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
@@ -214,7 +170,7 @@ fun SearchScreen(
                         item(key = "browse_categories_header") {
                             Text(
                                 text = "Browse Categories",
-                                color = Color.White,
+                                color = colorScheme.onBackground,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(
@@ -258,7 +214,7 @@ fun SearchScreen(
                     // Typing State: "Search $query" + 3-4 Autocomplete Suggestions + Live Playable Songs Underneath
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = listTopPadding, bottom = 180.dp)
+                        contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding)
                     ) {
                         item(key = "search_query_row") {
                             Row(
@@ -275,7 +231,7 @@ fun SearchScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
                                     contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.72f),
+                                    tint = colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(14.dp))
@@ -283,7 +239,7 @@ fun SearchScreen(
                                     text = "Search \"$query\"",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = Color.White,
+                                    color = colorScheme.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -306,14 +262,14 @@ fun SearchScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
                                     contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.65f),
+                                    tint = colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Text(
                                     text = suggestion,
                                     fontSize = 15.sp,
-                                    color = Color.White,
+                                    color = colorScheme.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -327,7 +283,7 @@ fun SearchScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.NorthWest,
                                         contentDescription = "Fill search suggestion",
-                                        tint = Color.White.copy(alpha = 0.65f),
+                                        tint = colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -357,7 +313,7 @@ fun SearchScreen(
                     // Submitted Search / Selected Browse Category Playable Tracks
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = listTopPadding, bottom = 180.dp)
+                        contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding)
                     ) {
                         items(results, key = { "result_${it.id}" }) { song ->
                             val isCurrent = currentSong?.id == song.id
@@ -382,7 +338,7 @@ fun SearchScreen(
                     // Non-blank query with no results yet (or typing <2 chars / empty result)
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = listTopPadding, bottom = 180.dp)
+                        contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding)
                     ) {
                         item(key = "search_prompt_row") {
                             Row(
@@ -399,7 +355,7 @@ fun SearchScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
                                     contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.72f),
+                                    tint = colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(14.dp))
@@ -407,7 +363,7 @@ fun SearchScreen(
                                     text = "Search \"$query\"",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = Color.White,
+                                    color = colorScheme.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -418,145 +374,11 @@ fun SearchScreen(
             }
         }
 
-        // Sibling 2: Floating Top Search Bar Pill + Voice Mic (never nested inside searchBackdrop)
-        Surface(
-            shape = CircleShape,
-            color = if (liquidGlassEnabled) Color.Transparent else Color(0xFF1A1A1E),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(top = statusBarTop + 16.dp, start = 16.dp, end = 16.dp)
-                .height(54.dp)
-                .then(
-                    if (liquidGlassEnabled) {
-                        Modifier.meowsicLiquidGlass(
-                            backdropOverride = searchBackdrop,
-                            shape = CircleShape,
-                            cornerRadius = 27.dp,
-                            blurRadius = 10.dp,
-                            refractionHeight = 18.dp,
-                            refractionAmount = 18.dp,
-                            tintColor = Color(0xFF121318).copy(alpha = 0.48f),
-                            interactivePress = false
-                        )
-                    } else Modifier
-                )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 18.dp, end = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search",
-                    tint = Color.White.copy(alpha = 0.7f),
-                    modifier = Modifier.size(22.dp)
-                )
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Search Music, Artists, Albums...",
-                            color = Color.White.copy(alpha = 0.5f),
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { viewModel.onSearchQueryChanged(it) },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = Color.White,
-                            fontSize = 15.sp
-                        ),
-                        cursorBrush = SolidColor(Color.White),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                focusManager.clearFocus()
-                                viewModel.clearSuggestions()
-                                viewModel.searchYouTube(query)
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                if (query.isBlank()) {
-                    Surface(
-                        onClick = {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(
-                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                )
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Search Music, Artists, Albums...")
-                            }
-                            runCatching {
-                                voiceSearchLauncher.launch(intent)
-                            }.onFailure {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("Voice search is unavailable on this device")
-                                }
-                            }
-                        },
-                        shape = CircleShape,
-                        color = if (liquidGlassEnabled) Color.Transparent else Color(0xFF9E968E),
-                        modifier = Modifier
-                            .size(40.dp)
-                            .then(
-                                if (liquidGlassEnabled) {
-                                    Modifier.meowsicLiquidGlass(
-                                        backdropOverride = searchBackdrop,
-                                        shape = CircleShape,
-                                        cornerRadius = 20.dp,
-                                        blurRadius = 6.dp,
-                                        refractionHeight = 10.dp,
-                                        refractionAmount = 10.dp,
-                                        tintColor = Color.White.copy(alpha = 0.18f)
-                                    )
-                                } else Modifier
-                            )
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Mic,
-                                contentDescription = "Voice search",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                } else {
-                    IconButton(
-                        onClick = { viewModel.onSearchQueryChanged("") },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear search",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        }
-
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 160.dp)
+                .padding(bottom = snackbarBottomPadding)
         )
     }
 
@@ -605,7 +427,7 @@ private fun RecentSearchSongRow(
             modifier = Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF1E1E24)),
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
             SongThumbnailImage(
@@ -625,14 +447,14 @@ private fun RecentSearchSongRow(
                 text = song.title,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isCurrentSong) MaterialTheme.colorScheme.primary else Color.White,
+                color = if (isCurrentSong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "Song • ${song.artist}",
                 fontSize = 13.sp,
-                color = Color.White.copy(alpha = 0.6f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -645,7 +467,7 @@ private fun RecentSearchSongRow(
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Remove from recents",
-                tint = Color.White.copy(alpha = 0.6f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -751,7 +573,7 @@ private fun DirectSongSuggestionRow(
             modifier = Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF1E1E24)),
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
             SongThumbnailImage(
@@ -771,7 +593,7 @@ private fun DirectSongSuggestionRow(
                 text = song.title,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isCurrentSong) MaterialTheme.colorScheme.primary else Color.White,
+                color = if (isCurrentSong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -779,7 +601,7 @@ private fun DirectSongSuggestionRow(
             Text(
                 text = "Song • ${song.artist}",
                 fontSize = 13.sp,
-                color = Color.White.copy(alpha = 0.62f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -800,9 +622,9 @@ private fun DirectSongSuggestionRow(
             modifier = Modifier.size(36.dp)
         ) {
             Icon(
-                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = "Like",
-                tint = if (isLiked) MaterialTheme.colorScheme.secondary else Color.White.copy(alpha = 0.65f),
+                imageVector = if (isLiked) MeowsicIcons.StarFilled else MeowsicIcons.StarOutline,
+                contentDescription = if (isLiked) "Remove from Favourites" else "Add to Favourites",
+                tint = if (isLiked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -814,7 +636,7 @@ private fun DirectSongSuggestionRow(
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "More",
-                tint = Color.White.copy(alpha = 0.65f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -938,9 +760,9 @@ fun EnhancedSongListItem(
                     modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
-                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Like",
-                        tint = if (isLiked) MaterialTheme.colorScheme.secondary else contentColor.copy(alpha = 0.7f),
+                        imageVector = if (isLiked) MeowsicIcons.StarFilled else MeowsicIcons.StarOutline,
+                        contentDescription = if (isLiked) "Remove from Favourites" else "Add to Favourites",
+                        tint = if (isLiked) contentColor else contentColor.copy(alpha = 0.7f),
                         modifier = Modifier.size(20.dp)
                     )
                 }

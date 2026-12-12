@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.surya.meowsic.domain.Song
+import com.surya.meowsic.presentation.components.MeowsicFavouriteStarIcon
 import com.surya.meowsic.presentation.search.EnhancedSongListItem
 
 @Composable
@@ -58,7 +61,7 @@ fun LikedSongsScreen(
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(
-                    text = "Liked Songs",
+                    text = "Favourites",
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -107,14 +110,29 @@ fun LikedSongsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(songs, key = { it.id }) { song ->
-                EnhancedSongListItem(
-                    song = song,
-                    isCurrentSong = false,
-                    isPlaying = false,
-                    isLiked = true,
-                    onToggleLike = { onToggleLike(song) },
-                    onClick = { onPlaySong(song) }
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EnhancedSongListItem(
+                        song = song,
+                        isCurrentSong = false,
+                        isPlaying = false,
+                        isLiked = true,
+                        showLikeButton = false,
+                        onClick = { onPlaySong(song) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { onToggleLike(song) },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        MeowsicFavouriteStarIcon(
+                            isFavourite = true,
+                            size = 20.dp
+                        )
+                    }
+                }
             }
         }
     }

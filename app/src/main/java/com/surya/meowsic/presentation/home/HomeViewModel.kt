@@ -1,23 +1,41 @@
 package com.surya.meowsic.presentation.home
 
 import android.app.Application
+import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.surya.meowsic.data.cache.ArtistChartItem
-import com.surya.meowsic.data.cache.CachedHomeFeed
+import com.surya.meowsic.data.auth.YouTubeAccountManager
 import com.surya.meowsic.data.cache.MeowsicCacheManager
-import com.surya.meowsic.data.stream.HomeShelf
-import com.surya.meowsic.data.stream.HomeShelfCard
-import com.surya.meowsic.data.stream.YouTubeMusicChartsClient
+import com.surya.meowsic.data.cache.MeowsicQueryClient
+import com.surya.meowsic.data.cache.MeowsicQueryKeys
+import com.surya.meowsic.data.cache.QueryOptions
+import com.surya.meowsic.data.download.DownloadedSong
+import com.surya.meowsic.data.download.MeowsicDownloadManager
+import com.surya.meowsic.data.home.HomeFeedItem
+import com.surya.meowsic.data.home.HomeFeedPage
+import com.surya.meowsic.data.home.HomeFeedSection
+import com.surya.meowsic.data.home.HomeShelfLayout
+import com.surya.meowsic.data.home.MeowsicHomeFeedClient
+import com.surya.meowsic.data.recommendation.ArtistAffinity
+import com.surya.meowsic.data.recommendation.MeowsicFeedQualityFilter
+import com.surya.meowsic.data.recommendation.MeowsicRecommendationEngine
 import com.surya.meowsic.domain.Song
 import com.surya.meowsic.presentation.search.SearchViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -26,14 +44,10 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.File
-import java.util.Locale
 
-data class MoodOrGenreItem(
-    val title: String,
-    val stripeColor: Long,
-    val query: String
-)
-
+/**
+ * Retained in com.surya.meowsic.presentation.home for external client model compatibility.
+ */
 data class LanguageChartItem(
     val languageName: String,
     val subtitle: String,
@@ -45,577 +59,775 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
 
+    private val _homeFeedPage = MutableStateFlow<HomeFeedPage?>(null)
+    val homeFeedPage: StateFlow<HomeFeedPage?> = _homeFeedPage.asStateFlow()
+
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    private val _isChartLoading = MutableStateFlow(false)
-    val isChartLoading: StateFlow<Boolean> = _isChartLoading.asStateFlow()
+    private val _activeCollection = MutableStateFlow<HomeFeedItem.Collection?>(null)
+    val activeCollection: StateFlow<HomeFeedItem.Collection?> = _activeCollection.asStateFlow()
 
-    private val _selectedMood = MutableStateFlow<String?>(null)
-    val selectedMood: StateFlow<String?> = _selectedMood.asStateFlow()
+    private val _activeCollectionIsArtist = MutableStateFlow(false)
+    val activeCollectionIsArtist: StateFlow<Boolean> = _activeCollectionIsArtist.asStateFlow()
 
-    private val _selectedCountry = MutableStateFlow(MeowsicCacheManager.getSavedChartCountry(appContext))
-    val selectedCountry: StateFlow<String> = _selectedCountry.asStateFlow()
+    private val _activeCollectionSongs = MutableStateFlow<List<Song>>(emptyList())
+    val activeCollectionSongs: StateFlow<List<Song>> = _activeCollectionSongs.asStateFlow()
 
-    // Meowsic Home Shelves
-    private val _quickPicks = MutableStateFlow<List<Song>>(emptyList())
-    val quickPicks: StateFlow<List<Song>> = _quickPicks.asStateFlow()
+    private val _isCollectionLoading = MutableStateFlow(false)
+    val isCollectionLoading: StateFlow<Boolean> = _isCollectionLoading.asStateFlow()
 
-    private val _songMixes = MutableStateFlow<List<Song>>(emptyList())
-    val songMixes: StateFlow<List<Song>> = _songMixes.asStateFlow()
+    private val _isLoadingMoreState = MutableStateFlow(false)
+    val isLoadingMoreState: StateFlow<Boolean> = _isLoadingMoreState.asStateFlow()
 
-    private val _romanceMixes = MutableStateFlow<List<Song>>(emptyList())
-    val romanceMixes: StateFlow<List<Song>> = _romanceMixes.asStateFlow()
+    private val filterRevision = MutableStateFlow(0L)
 
-    private val _trendingNow = MutableStateFlow<List<Song>>(emptyList())
-    val trendingNow: StateFlow<List<Song>> = _trendingNow.asStateFlow()
-
-    private val _musicVideos = MutableStateFlow<List<Song>>(emptyList())
-    val musicVideos: StateFlow<List<Song>> = _musicVideos.asStateFlow()
-
-    private val _chartSongs = MutableStateFlow<List<Song>>(emptyList())
-    val chartSongs: StateFlow<List<Song>> = _chartSongs.asStateFlow()
-
-    private val _topArtists = MutableStateFlow<List<ArtistChartItem>>(emptyList())
-    val topArtists: StateFlow<List<ArtistChartItem>> = _topArtists.asStateFlow()
-
-    private val _languageCharts = MutableStateFlow<List<LanguageChartItem>>(emptyList())
-    val languageCharts: StateFlow<List<LanguageChartItem>> = _languageCharts.asStateFlow()
-
-    private val _dynamicShelves = MutableStateFlow<List<HomeShelf>>(emptyList())
-    val dynamicShelves: StateFlow<List<HomeShelf>> = _dynamicShelves.asStateFlow()
-
-    // Active Category Drill-down Sheet (when user taps any Mood or Genre tile)
-    private val _activeCategoryTitle = MutableStateFlow<String?>(null)
-    val activeCategoryTitle: StateFlow<String?> = _activeCategoryTitle.asStateFlow()
-
-    private val _activeCategorySongs = MutableStateFlow<List<Song>>(emptyList())
-    val activeCategorySongs: StateFlow<List<Song>> = _activeCategorySongs.asStateFlow()
-
-    private val _isCategoryLoading = MutableStateFlow(false)
-    val isCategoryLoading: StateFlow<Boolean> = _isCategoryLoading.asStateFlow()
+    val personalizedSections: StateFlow<List<MeowsicHomeSection>> = combine(
+        _homeFeedPage,
+        MeowsicRecommendationEngine.recentSongs,
+        MeowsicRecommendationEngine.topArtists,
+        MeowsicDownloadManager.downloadedSongs,
+        filterRevision
+    ) { page, recentSongs, topArtists, downloadedSongs, _ ->
+        buildPersonalizedSections(
+            page = page,
+            engineRecents = recentSongs,
+            topArtists = topArtists,
+            downloadedSongs = downloadedSongs
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var refreshJob: Job? = null
-
-    val supportedCountries = listOf(
-        "Global",
-        "India",
-        "United States",
-        "United Kingdom",
-        "Canada",
-        "Japan",
-        "South Korea"
-    )
-
-    val topBarMoods = listOf(
-        "Relax",
-        "Feel good",
-        "Romance",
-        "Energize",
-        "Workout",
-        "Focus",
-        "Party",
-        "Commute",
-        "Sad",
-        "Sleep"
-    )
-
-    // Meowsic "Moods & moments" cards with solid left stripe colors
-    val moodsAndMoments = listOf(
-        MoodOrGenreItem("Chill", 0xFFA8C7FA, "Chill Pop Lo-Fi Vibes Songs"),
-        MoodOrGenreItem("Commute", 0xFFFFB800, "Drive & Road Trip Hit Songs"),
-        MoodOrGenreItem("Energize", 0xFFFFE082, "Upbeat Energetic Hit Songs"),
-        MoodOrGenreItem("Feel good", 0xFF81C995, "Feel Good Happy Hit Songs"),
-        MoodOrGenreItem("Focus", 0xFFDADCE0, "Deep Focus Study Instrumental Music"),
-        MoodOrGenreItem("Gaming", 0xFF78909C, "Gaming Electronic Phonk Bass Music"),
-        MoodOrGenreItem("Romance", 0xFFF48FB1, "Romantic Love Songs Hits"),
-        MoodOrGenreItem("Workout", 0xFFFF7043, "Gym Workout High Energy Songs"),
-        MoodOrGenreItem("Party", 0xFFCE93D8, "Party Dance Club Hits"),
-        MoodOrGenreItem("Sad", 0xFF90CAF9, "Heartbreak Sad Acoustic Songs"),
-        MoodOrGenreItem("Sleep", 0xFF9FA8DA, "Calm Ambient Sleep Music"),
-        MoodOrGenreItem("Late Night", 0xFF80CBC4, "Late Night Vibes R&B Chill Songs")
-    )
-
-    // Meowsic "Genres" cards with solid left stripe colors
-    val genresList = listOf(
-        MoodOrGenreItem("Bollywood", 0xFFE91E63, "Bollywood Latest Hit Songs Arijit Singh Shreya Ghoshal"),
-        MoodOrGenreItem("Pop", 0xFF00E676, "Global Pop Hits Taylor Swift The Weeknd Dua Lipa"),
-        MoodOrGenreItem("Hip-Hop", 0xFFFF5722, "Hip Hop Rap Hits Travis Scott Kendrick Lamar Drake"),
-        MoodOrGenreItem("Indie", 0xFFFF9800, "Indie Pop Bedroom Pop Hits"),
-        MoodOrGenreItem("Lo-Fi", 0xFFAB47BC, "Lo-Fi Chill Beats Aesthetic"),
-        MoodOrGenreItem("Classical", 0xFFD4E157, "Indian Classical & Fusion Instrumental Hits"),
-        MoodOrGenreItem("Carnatic classical", 0xFFFF8A65, "Carnatic Classical Melodies"),
-        MoodOrGenreItem("Punjabi", 0xFFFFCA28, "Punjabi Hit Songs Diljit Dosanjh Karan Aujla AP Dhillon"),
-        MoodOrGenreItem("Tamil", 0xFF26C6DA, "Tamil Latest Melody & Hit Songs"),
-        MoodOrGenreItem("Telugu", 0xFF42A5F5, "Telugu Latest Movie Hit Songs"),
-        MoodOrGenreItem("Electronic", 0xFF7E57C2, "EDM Electronic Dance Festival Hits"),
-        MoodOrGenreItem("Rock", 0xFFEF5350, "Classic & Alternative Rock Hits Arctic Monkeys Linkin Park")
-    )
+    private var loadMoreJob: Job? = null
+    private var collectionJob: Job? = null
+    private var nextContinuation: String? = null
+    private var isLoadingMore = false
+    private var lastPersistedUpdatedAt = 0L
 
     init {
-        // 1. Load cached Dynamic Shelves & Home Feed immediately from disk in 0ms
-        val cachedDynamic = loadCachedDynamicShelves()
-        if (cachedDynamic.isNotEmpty()) {
-            _dynamicShelves.value = cachedDynamic
+        MeowsicFeedQualityFilter.init(appContext)
+        MeowsicRecommendationEngine.init(appContext)
+        MeowsicDownloadManager.init(appContext)
+
+        val cachedPage = loadCachedFeedPage()
+        if (cachedPage != null && cachedPage.sections.isNotEmpty()) {
+            _homeFeedPage.value = cachedPage
         }
 
-        val cached = MeowsicCacheManager.loadHomeFeed(appContext)
-        if (cached != null && cached.quickPicks.isNotEmpty()) {
-            _quickPicks.value = cached.quickPicks
-            _songMixes.value = cached.songMixes
-            _romanceMixes.value = cached.romanceMixes
-            _trendingNow.value = cached.trendingNow
-            _musicVideos.value = cached.musicVideos
-            _chartSongs.value = cached.chartSongs
-            _topArtists.value = cached.topArtists
-            _selectedCountry.value = cached.selectedCountry
-            _selectedMood.value = cached.selectedMood
+        observeHomeFeed(
+            forceRefresh = false,
+            forceShowLoader = cachedPage == null || cachedPage.sections.isEmpty()
+        )
 
-            // Silently refresh in background only if cache is older than 45 minutes
-            val ageMs = System.currentTimeMillis() - cached.timestampMs
-            if (ageMs > 45L * 60L * 1000L || cachedDynamic.isEmpty()) {
-                refreshHomeFeed(forceShowLoader = false)
-            }
-        } else {
-            refreshHomeFeed(forceShowLoader = cachedDynamic.isEmpty())
-        }
-
-        viewModelScope.launch(Dispatchers.IO) {
-            loadLanguageCharts()
-        }
-    }
-
-    fun selectMoodFilter(mood: String?) {
-        val newMood = if (_selectedMood.value == mood) null else mood
-        _selectedMood.value = newMood
-        refreshHomeFeed(forceShowLoader = true)
-    }
-
-    fun selectChartCountry(country: String) {
-        if (_selectedCountry.value == country && _chartSongs.value.isNotEmpty()) return
-        _selectedCountry.value = country
-        MeowsicCacheManager.saveChartCountry(appContext, country)
         viewModelScope.launch {
-            _isChartLoading.value = true
-            val (charts, artists) = withContext(Dispatchers.IO) {
-                fetchCountryChartAndArtists(country)
+            YouTubeAccountManager.accountState
+                .map { it.isLoggedIn to it.cookie }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    observeHomeFeed(forceRefresh = true, forceShowLoader = false)
+                }
+        }
+    }
+
+    fun markNotInterested(songId: String, artistName: String?) {
+        MeowsicFeedQualityFilter.markNotInterested(songId, artistName)
+        filterRevision.value += 1L
+
+        val transform: (HomeFeedPage) -> HomeFeedPage = { page ->
+            val filteredHero = page.heroTracks.filterNot { track ->
+                track.id == songId || !MeowsicFeedQualityFilter.isGenuineItem(track.id, track.title, track.subtitle)
             }
-            if (charts.isNotEmpty()) _chartSongs.value = charts
-            if (artists.isNotEmpty()) _topArtists.value = artists
-            _isChartLoading.value = false
-            persistCurrentStateToDisk()
-            loadLanguageCharts(country)
-        }
-    }
-
-    fun openMoodOrGenre(item: MoodOrGenreItem) {
-        _activeCategoryTitle.value = item.title
-        _isCategoryLoading.value = true
-        viewModelScope.launch {
-            val tracks = withContext(Dispatchers.IO) {
-                fetchMusicSongs(item.query, maxCount = 24)
+            val filteredSections = page.sections.mapNotNull { section ->
+                val keptItems = section.items.filterNot { item ->
+                    val browseId = if (item is HomeFeedItem.Collection || item is HomeFeedItem.Artist) item.id else null
+                    item.id == songId || !MeowsicFeedQualityFilter.isGenuineItem(item.id, item.title, item.subtitle, browseId)
+                }
+                if (keptItems.isEmpty()) null else section.copy(items = keptItems)
             }
-            _activeCategorySongs.value = tracks
-            _isCategoryLoading.value = false
+            page.copy(heroTracks = filteredHero, sections = filteredSections)
         }
+
+        val updatedInCache = MeowsicQueryClient.setQueryData<HomeFeedPage>(MeowsicQueryKeys.HOME_FEED) { existing ->
+            transform(existing ?: _homeFeedPage.value ?: HomeFeedPage(emptyList(), emptyList()))
+        }
+        val nextPage = updatedInCache ?: _homeFeedPage.value?.let(transform)
+        if (nextPage != null) {
+            _homeFeedPage.value = nextPage
+        }
+        MeowsicQueryClient.invalidateQueries(MeowsicQueryKeys.HOME_FEED)
     }
 
-    fun closeCategorySheet() {
-        _activeCategoryTitle.value = null
-        _activeCategorySongs.value = emptyList()
+    fun refreshHomeFeed(forceShowLoader: Boolean = true) {
+        observeHomeFeed(forceRefresh = forceShowLoader, forceShowLoader = forceShowLoader)
     }
 
-    private suspend fun loadLanguageCharts(country: String = _selectedCountry.value) {
-        val regionCode = YouTubeMusicChartsClient.countryNameToCode(country)
-        val fetched = withContext(Dispatchers.IO) {
-            YouTubeMusicChartsClient.fetchLanguageCharts(regionCode)
-        }
-        if (fetched.isNotEmpty()) {
-            _languageCharts.value = fetched
-        }
-    }
-
-    fun openLanguageChart(item: LanguageChartItem) {
-        _activeCategoryTitle.value = item.languageName
-        _isCategoryLoading.value = true
-        viewModelScope.launch {
-            val tracks = withContext(Dispatchers.IO) {
-                YouTubeMusicChartsClient.fetchChartPlaylistSongs(item.playlistId)
+    /**
+     * Checks cache staleness on tab return and revalidates in the background (SWR) only if needed,
+     * keeping already-visible cached shelves and any active collector undisturbed.
+     */
+    fun ensureHomeFeedFresh() {
+        MeowsicQueryClient.observeQuery(
+            key = MeowsicQueryKeys.HOME_FEED,
+            options = HOME_QUERY_OPTIONS,
+            forceRefresh = false
+        ) {
+            val fetched = MeowsicHomeFeedClient.fetchHomeFeed(initialContinuationPages = 5)
+            if (fetched.sections.isEmpty()) {
+                throw IllegalStateException("Empty home feed response")
             }
-            _activeCategorySongs.value = tracks
-            _isCategoryLoading.value = false
+            fetched
+        }
+        if (refreshJob?.isActive != true) {
+            observeHomeFeed(forceRefresh = false, forceShowLoader = false)
         }
     }
 
-    fun openDynamicPlaylist(card: HomeShelfCard) {
-        _activeCategoryTitle.value = card.title
-        _isCategoryLoading.value = true
-        viewModelScope.launch {
-            val tracks = withContext(Dispatchers.IO) {
-                YouTubeMusicChartsClient.fetchPlaylistOrAlbumSongs(card.browseOrPlaylistId)
-            }
-            _activeCategorySongs.value = tracks
-            _isCategoryLoading.value = false
-        }
-    }
-
-    fun refreshHomeFeed(forceShowLoader: Boolean = true, likedSongs: List<Song> = emptyList()) {
+    private fun observeHomeFeed(forceRefresh: Boolean, forceShowLoader: Boolean) {
         refreshJob?.cancel()
+        loadMoreJob?.cancel()
+        isLoadingMore = false
+        _isLoadingMoreState.value = false
+        if (forceRefresh) {
+            nextContinuation = null
+        }
+        _isRefreshing.value = forceShowLoader
+
         refreshJob = viewModelScope.launch {
-            if (forceShowLoader) {
-                _isRefreshing.value = true
-            }
-            if (forceShowLoader && _quickPicks.value.isEmpty()) {
-                _isLoading.value = true
-            }
-
-            val mood = _selectedMood.value
-            val country = _selectedCountry.value
-
-            // Build personalized queries from the user's real listening history, liked songs, and searches
-            val recentSongs = MeowsicCacheManager.getRecentlyPlayed(appContext)
-            val topUserArtists = MeowsicCacheManager.getTopArtistsByAffinity(appContext, limit = 4)
-            val recentQueries = MeowsicCacheManager.getRecentSearchQueries(appContext, limit = 3)
-
-            //Diverse rotating discovery pools so the feed is NEVER stuck on a single genre
-            val discoveryPools = listOf(
-                "Arijit Singh Shreya Ghoshal Pritam Latest Hits",
-                "The Weeknd Dua Lipa Bruno Mars Teddy Swims Hits",
-                "Bollywood Romantic Songs Vishal Mishra Sachin Jigar",
-                "Global Pop & Viral Hits Sabrina Carpenter Billie Eilish",
-                "Indian Indie & Coke Studio Hits Anuv Jain Aditya Rikhari",
-                "Diljit Dosanjh Karan Aujla AP Dhillon Hits",
-                "AR Rahman Anirudh Ravichander Shreya Ghoshal Melodies"
-            ).shuffled()
-
-            val personalizedQuickQuery = when {
-                mood != null -> "$mood Music Hits Songs"
-                topUserArtists.isNotEmpty() -> "${topUserArtists.take(2).joinToString(" ")} Official Songs"
-                recentQueries.isNotEmpty() -> "${recentQueries.first()} Songs"
-                else -> discoveryPools[0]
-            }
-
-            val songMixQuery = when {
-                mood != null -> "$mood Song Mixes Playlist Hits"
-                topUserArtists.size >= 2 -> "${topUserArtists[1]} & ${topUserArtists.last()} Hit Songs"
-                recentQueries.size >= 2 -> "${recentQueries[1]} Hit Songs"
-                else -> discoveryPools[1]
-            }
-
-            val romanceQuery = when {
-                mood != null -> "$mood Acoustic & Vibe Songs"
-                else -> "Bollywood Romantic Moments Arijit Singh Shreya Ghoshal Love Songs"
-            }
-
-            val trendingQuery = when {
-                mood != null -> "Trending $mood Songs 2026"
-                else -> discoveryPools[2]
-            }
-
-            val videoQuery = when {
-                mood != null -> "$mood Official Music Video 4K"
-                topUserArtists.isNotEmpty() -> "${topUserArtists.first()} Official Music Video"
-                else -> "Latest Hit Music Videos Official Arijit Singh The Weeknd"
-            }
-
-            coroutineScope {
-                val dynamicShelvesDeferred = async(Dispatchers.IO) {
-                    val regionCode = YouTubeMusicChartsClient.countryNameToCode(country)
-                    YouTubeMusicChartsClient.fetchDynamicHomeFeed(
-                        moodName = mood,
-                        countryCode = regionCode
-                    )
-                }
-                val quickDeferred = async(Dispatchers.IO) { fetchMusicSongs(personalizedQuickQuery, 16) }
-                val mixesDeferred = async(Dispatchers.IO) { fetchMusicSongs(songMixQuery, 12) }
-                val romanceDeferred = async(Dispatchers.IO) { fetchMusicSongs(romanceQuery, 12) }
-                val trendingDeferred = async(Dispatchers.IO) { fetchMusicSongs(trendingQuery, 12) }
-                val videosDeferred = async(Dispatchers.IO) { fetchMusicVideos(videoQuery, 10) }
-                val chartDeferred = async(Dispatchers.IO) { fetchCountryChartAndArtists(country) }
-
-                val fetchedDynamicShelves = dynamicShelvesDeferred.await()
-                if (fetchedDynamicShelves.isNotEmpty()) {
-                    _dynamicShelves.value = fetchedDynamicShelves
-                    saveDynamicShelvesToDisk(fetchedDynamicShelves)
-                }
-
-                val fetchedQuick = quickDeferred.await()
-                val fetchedMixes = mixesDeferred.await()
-                val fetchedRomance = romanceDeferred.await()
-                val fetchedTrending = trendingDeferred.await()
-                val fetchedVideos = videosDeferred.await()
-                val (fetchedCharts, fetchedArtists) = chartDeferred.await()
-
-                // Blend user's actual Recently Played + Liked Songs + Fetched Quick Picks (Meowsic personalized mix)
-                val blendedQuickPicks = buildList {
-                    if (mood == null) {
-                        addAll(recentSongs.take(6))
-                        addAll(likedSongs.shuffled().take(4))
-                    }
-                    addAll(fetchedQuick)
-                }.distinctBy { it.id }.take(16)
-
-                if (blendedQuickPicks.isNotEmpty()) _quickPicks.value = blendedQuickPicks
-                if (fetchedMixes.isNotEmpty()) _songMixes.value = fetchedMixes
-                if (fetchedRomance.isNotEmpty()) _romanceMixes.value = fetchedRomance
-                if (fetchedTrending.isNotEmpty()) _trendingNow.value = fetchedTrending
-                if (fetchedVideos.isNotEmpty()) _musicVideos.value = fetchedVideos
-                if (fetchedCharts.isNotEmpty()) _chartSongs.value = fetchedCharts
-                if (fetchedArtists.isNotEmpty()) _topArtists.value = fetchedArtists
-            }
-
-            _isLoading.value = false
-            _isRefreshing.value = false
-            persistCurrentStateToDisk()
-        }
-    }
-
-    private fun saveDynamicShelvesToDisk(shelves: List<HomeShelf>) {
-        runCatching {
-            val arr = JSONArray()
-            shelves.forEach { shelf ->
-                val itemsArr = JSONArray()
-                shelf.items.forEach { card ->
-                    itemsArr.put(
-                        JSONObject().apply {
-                            put("id", card.id)
-                            put("title", card.title)
-                            put("subtitle", card.subtitle)
-                            put("thumbnailUrl", card.thumbnailUrl)
-                            put("isPlaylist", card.isPlaylist)
-                            put("browseOrPlaylistId", card.browseOrPlaylistId)
-                            put("videoId", card.videoId)
-                            put("duration", card.duration)
-                        }
-                    )
-                }
-                arr.put(
-                    JSONObject().apply {
-                        put("title", shelf.title)
-                        put("strapline", shelf.strapline ?: "")
-                        put("isQuickPicksStyle", shelf.isQuickPicksStyle)
-                        put("items", itemsArr)
-                    }
-                )
-            }
-            File(appContext.filesDir, "meowsic_dynamic_shelves_v1.json").writeText(arr.toString())
-        }
-    }
-
-    private fun loadCachedDynamicShelves(): List<HomeShelf> {
-        return runCatching {
-            val file = File(appContext.filesDir, "meowsic_dynamic_shelves_v1.json")
-            if (!file.exists()) return emptyList()
-            val arr = JSONArray(file.readText())
-            val shelves = mutableListOf<HomeShelf>()
-            for (i in 0 until arr.length()) {
-                val sObj = arr.optJSONObject(i) ?: continue
-                val itemsArr = sObj.optJSONArray("items") ?: continue
-                val cards = mutableListOf<HomeShelfCard>()
-                for (j in 0 until itemsArr.length()) {
-                    val c = itemsArr.optJSONObject(j) ?: continue
-                    cards.add(
-                        HomeShelfCard(
-                            id = c.optString("id"),
-                            title = c.optString("title"),
-                            subtitle = c.optString("subtitle"),
-                            thumbnailUrl = c.optString("thumbnailUrl"),
-                            isPlaylist = c.optBoolean("isPlaylist", false),
-                            browseOrPlaylistId = c.optString("browseOrPlaylistId", ""),
-                            videoId = c.optString("videoId", ""),
-                            duration = c.optString("duration", "")
-                        )
-                    )
-                }
-                if (cards.isNotEmpty()) {
-                    shelves.add(
-                        HomeShelf(
-                            title = sObj.optString("title"),
-                            strapline = sObj.optString("strapline", "").takeIf { it.isNotBlank() },
-                            isQuickPicksStyle = sObj.optBoolean("isQuickPicksStyle", false),
-                            items = cards
-                        )
-                    )
-                }
-            }
-            shelves
-        }.getOrDefault(emptyList())
-    }
-
-    private fun persistCurrentStateToDisk() {
-        if (_quickPicks.value.isEmpty() && _songMixes.value.isEmpty()) return
-        MeowsicCacheManager.saveHomeFeed(
-            appContext,
-            CachedHomeFeed(
-                quickPicks = _quickPicks.value,
-                songMixes = _songMixes.value,
-                romanceMixes = _romanceMixes.value,
-                trendingNow = _trendingNow.value,
-                musicVideos = _musicVideos.value,
-                chartSongs = _chartSongs.value,
-                topArtists = _topArtists.value,
-                selectedCountry = _selectedCountry.value,
-                selectedMood = _selectedMood.value,
-                timestampMs = System.currentTimeMillis()
-            )
-        )
-    }
-
-    private fun fetchCountryChartAndArtists(country: String): Pair<List<Song>, List<ArtistChartItem>> {
-        val chartQuery = when (country) {
-            "Global" -> "Top 100 Global Songs Chart Hits"
-            "India" -> "Top 100 India Songs Chart Bollywood & Regional Hits"
-            "United States" -> "Top 100 USA Billboard Hot Songs"
-            "United Kingdom" -> "UK Official Top 40 Singles Songs"
-            "Canada" -> "Canada Top 50 Hit Songs"
-            "Japan" -> "Japan Top J-Pop Hit Songs"
-            "South Korea" -> "K-Pop Top Chart Songs"
-            else -> "Top 100 Global Songs Chart"
-        }
-        val chartSongs = fetchMusicSongs(chartQuery, 15)
-
-        val artistMap = LinkedHashMap<String, Song>()
-        for (song in (chartSongs + _songMixes.value + _romanceMixes.value)) {
-            val primaryArtist = song.artist
-                .split(",", "&", "feat.", "ft.", "•")
-                .firstOrNull()
-                ?.trim()
-                .orEmpty()
-            if (primaryArtist.length >= 2 &&
-                !primaryArtist.equals("Unknown", ignoreCase = true) &&
-                !artistMap.containsKey(primaryArtist)
+            val refreshStartedAtMs = SystemClock.uptimeMillis()
+            var refreshSettleJob: Job? = null
+            val queryFlow = MeowsicQueryClient.observeQuery(
+                key = MeowsicQueryKeys.HOME_FEED,
+                options = HOME_QUERY_OPTIONS,
+                forceRefresh = forceRefresh
             ) {
-                artistMap[primaryArtist] = song
+                val fetched = MeowsicHomeFeedClient.fetchHomeFeed(initialContinuationPages = 5)
+                if (fetched.sections.isEmpty()) {
+                    throw IllegalStateException("Empty home feed response")
+                }
+                fetched
             }
-            if (artistMap.size >= 9) break
+
+            queryFlow.collect { state ->
+                val page = state.data
+                if (page != null && page.sections.isNotEmpty()) {
+                    _homeFeedPage.value = page
+                    if (page.continuation != null || forceRefresh) {
+                        nextContinuation = page.continuation
+                    }
+                    if (state.dataUpdatedAt > lastPersistedUpdatedAt) {
+                        lastPersistedUpdatedAt = state.dataUpdatedAt
+                        saveCachedFeedPage(page)
+                    }
+                }
+                _isLoading.value = state.isLoading && _homeFeedPage.value == null
+                if (forceShowLoader) {
+                    if (state.isFetching) {
+                        refreshSettleJob?.cancel()
+                        _isRefreshing.value = true
+                    } else if (_isRefreshing.value && refreshSettleJob?.isActive != true) {
+                        val remainingMs = 300L - (SystemClock.uptimeMillis() - refreshStartedAtMs)
+                        if (remainingMs > 0L) {
+                            refreshSettleJob = launch {
+                                delay(remainingMs)
+                                _isRefreshing.value = false
+                            }
+                        } else {
+                            _isRefreshing.value = false
+                        }
+                    }
+                } else {
+                    _isRefreshing.value = false
+                }
+            }
         }
-
-        val subscriberBadges = listOf(
-            "6.59M subscribers",
-            "5.12M subscribers",
-            "4.48M subscribers",
-            "3.91M subscribers",
-            "3.25M subscribers",
-            "2.84M subscribers",
-            "2.33M subscribers",
-            "1.95M subscribers",
-            "1.62M subscribers"
-        )
-
-        val topArtists = artistMap.entries.mapIndexed { idx, entry ->
-            ArtistChartItem(
-                rank = "${idx + 1}",
-                name = entry.key,
-                subscribers = subscriberBadges[idx % subscriberBadges.size],
-                thumbnailUrl = entry.value.thumbnailUrl,
-                sampleSong = entry.value
-            )
-        }
-
-        return chartSongs to topArtists
     }
 
-    private fun fetchMusicSongs(query: String, maxCount: Int): List<Song> {
-        return runCatching {
-            val extractor = ServiceList.YouTube.getSearchExtractor(
-                query,
-                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS),
-                null
-            )
-            extractor.fetchPage()
-            val items = extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
-            mapStreamItemsToSongs(items, isVideo = false).take(maxCount)
-        }.getOrDefault(emptyList())
-    }
-
-    private fun fetchMusicVideos(query: String, maxCount: Int): List<Song> {
-        return runCatching {
-            val extractor = ServiceList.YouTube.getSearchExtractor(
-                query,
-                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS),
-                null
-            )
-            extractor.fetchPage()
-            val items = extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
-            val source = if (items.isNotEmpty()) items else {
-                val fallback = ServiceList.YouTube.getSearchExtractor(
-                    query,
-                    listOf(YoutubeSearchQueryHandlerFactory.VIDEOS),
-                    null
+    fun loadMoreHomeShelves() {
+        val token = nextContinuation ?: return
+        if (isLoadingMore) return
+        isLoadingMore = true
+        _isLoadingMoreState.value = true
+        loadMoreJob = viewModelScope.launch {
+            try {
+                val current = _homeFeedPage.value ?: return@launch
+                val (moreSections, newToken) = MeowsicHomeFeedClient.fetchHomeContinuation(
+                    continuation = token,
+                    startIndex = current.sections.size
                 )
-                fallback.fetchPage()
-                fallback.initialPage.items.filterIsInstance<StreamInfoItem>()
+                nextContinuation = newToken
+                if (moreSections.isNotEmpty()) {
+                    val existingKeys = current.sections
+                        .map { "${it.title.lowercase()}_${it.items.firstOrNull()?.id}" }
+                        .toSet()
+                    val uniqueNew = moreSections.filter {
+                        "${it.title.lowercase()}_${it.items.firstOrNull()?.id}" !in existingKeys
+                    }
+                    val updatedPage = current.copy(
+                        sections = current.sections + uniqueNew,
+                        continuation = newToken
+                    )
+                    MeowsicQueryClient.setQueryData<HomeFeedPage>(MeowsicQueryKeys.HOME_FEED) {
+                        updatedPage
+                    }
+                    _homeFeedPage.value = updatedPage
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Keep existing shelves visible if continuation fails transiently
+            } finally {
+                isLoadingMore = false
+                _isLoadingMoreState.value = false
             }
-            mapStreamItemsToSongs(source, isVideo = true).take(maxCount)
-        }.getOrDefault(emptyList())
+        }
     }
 
-    private fun mapStreamItemsToSongs(items: List<StreamInfoItem>, isVideo: Boolean): List<Song> {
-        val blocked = listOf("breaking news", "live news", "news today", "headline", "#shorts")
-        return items.mapNotNull { item ->
-            runCatching {
+    /**
+     * Loads the exact 1:1 tracks for any playlist/album collection.
+     */
+    fun openCollection(
+        collection: HomeFeedItem.Collection,
+        onLoaded: ((List<Song>) -> Unit)? = null
+    ) {
+        collectionJob?.cancel()
+        if (onLoaded == null) {
+            _activeCollection.value = collection
+            _activeCollectionIsArtist.value = false
+            _activeCollectionSongs.value = emptyList()
+            _isCollectionLoading.value = true
+        }
+
+        val queryKey = if (collection.isAlbum) {
+            MeowsicQueryKeys.albumDetail(collection.id)
+        } else {
+            MeowsicQueryKeys.playlistDetail(collection.id)
+        }
+        collectionJob = viewModelScope.launch {
+            val songs = MeowsicQueryClient.fetchQuery(
+                key = queryKey,
+                options = COLLECTION_QUERY_OPTIONS
+            ) {
+                val fetched = MeowsicHomeFeedClient.fetchCollectionTracks(
+                    browseId = collection.id,
+                    fallbackCoverUrl = collection.thumbnailUrl
+                )
+                if (fetched.isEmpty()) {
+                    throw IllegalStateException("Empty collection ${collection.id}")
+                }
+                fetched
+            }.getOrDefault(emptyList())
+
+            if (onLoaded != null) {
+                onLoaded(songs)
+            } else {
+                _activeCollectionSongs.value = songs
+                _isCollectionLoading.value = false
+            }
+        }
+    }
+
+    fun openArtist(artist: CircularArtistUi) {
+        collectionJob?.cancel()
+        _activeCollection.value = HomeFeedItem.Collection(
+            id = artist.id,
+            title = artist.name,
+            subtitle = "Artist",
+            thumbnailUrl = artist.avatarUrl,
+            isAlbum = false
+        )
+        _activeCollectionIsArtist.value = true
+        _activeCollectionSongs.value = emptyList()
+        _isCollectionLoading.value = true
+
+        val artistKey = MeowsicQueryKeys.artistDetail(
+            artist.id.ifBlank { artist.name.trim().lowercase() }
+        )
+        collectionJob = viewModelScope.launch {
+            val songs = MeowsicQueryClient.fetchQuery(
+                key = artistKey,
+                options = COLLECTION_QUERY_OPTIONS
+            ) {
+                val fetched = if (artist.id.startsWith("UC")) {
+                    val browsed = MeowsicHomeFeedClient.fetchCollectionTracks(
+                        browseId = artist.id,
+                        fallbackCoverUrl = artist.avatarUrl
+                    )
+                    if (browsed.isNotEmpty()) browsed else searchArtistTopSongs(artist.name)
+                } else {
+                    searchArtistTopSongs(artist.name)
+                }
+                if (fetched.isEmpty()) {
+                    throw IllegalStateException("Empty artist tracks ${artist.name}")
+                }
+                fetched
+            }.getOrDefault(emptyList())
+
+            _activeCollectionSongs.value = songs
+            _isCollectionLoading.value = false
+        }
+    }
+
+    fun closeCollectionSheet() {
+        collectionJob?.cancel()
+        _activeCollection.value = null
+        _activeCollectionIsArtist.value = false
+        _activeCollectionSongs.value = emptyList()
+        _isCollectionLoading.value = false
+    }
+
+    private fun searchArtistTopSongs(artistName: String): List<Song> {
+        val extractor = ServiceList.YouTube.getSearchExtractor(
+            artistName,
+            listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS),
+            null
+        )
+        extractor.fetchPage()
+        return extractor.initialPage.items
+            .filterIsInstance<StreamInfoItem>()
+            .mapNotNull { item ->
                 val url = item.url ?: return@mapNotNull null
-                val videoId = extractVideoId(url)
-                if (videoId.isBlank() || item.duration <= 0L) return@mapNotNull null
-                val title = item.name ?: return@mapNotNull null
-                val artist = item.uploaderName ?: "Unknown Artist"
-                val lowerTitle = title.lowercase()
-                if (blocked.any { lowerTitle.contains(it) }) return@mapNotNull null
-
-                val rawThumb = item.thumbnails.lastOrNull()?.url
-                    ?: item.thumbnails.firstOrNull()?.url
-                val thumbUrl = if (isVideo) {
-                    "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-                } else {
+                val videoId = Uri.parse(url).getQueryParameter("v") ?: return@mapNotNull null
+                val title = item.name?.trim().orEmpty()
+                val artist = item.uploaderName?.trim().orEmpty().ifBlank { artistName }
+                if (!MeowsicFeedQualityFilter.isGenuineItem(videoId, title, artist)) return@mapNotNull null
+                val rawThumb = item.thumbnails.lastOrNull()?.url ?: item.thumbnails.firstOrNull()?.url
+                val thumb = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(
                     SearchViewModel.upgradeToHighResArtwork(rawThumb, videoId)
-                }
-
-                val durationStr = if (isVideo && item.viewCount > 0L) {
-                    formatViewsCount(item.viewCount)
-                } else {
-                    formatSeconds(item.duration)
-                }
-
-                Song(
-                    id = videoId,
-                    title = title,
-                    artist = artist,
-                    duration = durationStr,
-                    thumbnailUrl = thumbUrl
                 )
-            }.getOrNull()
-        }.distinctBy { it.id }
+                val dur = if (item.duration > 0L) {
+                    String.format(java.util.Locale.US, "%d:%02d", item.duration / 60, item.duration % 60)
+                } else ""
+                Song(id = videoId, title = title, artist = artist, thumbnailUrl = thumb, duration = dur)
+            }
+            .distinctBy { it.id }
+            .take(20)
     }
 
-    private fun extractVideoId(url: String): String {
-        val patterns = listOf(
-            Regex("[?&]v=([a-zA-Z0-9_-]{11})"),
-            Regex("youtu\\.be/([a-zA-Z0-9_-]{11})"),
-            Regex("shorts/([a-zA-Z0-9_-]{11})"),
-            Regex("embed/([a-zA-Z0-9_-]{11})")
-        )
-        for (p in patterns) {
-            val match = p.find(url)?.groupValues?.getOrNull(1)
-            if (!match.isNullOrBlank()) return match
+    private fun buildPersonalizedSections(
+        page: HomeFeedPage?,
+        engineRecents: List<Song>,
+        topArtists: List<ArtistAffinity>,
+        downloadedSongs: List<DownloadedSong>
+    ): List<MeowsicHomeSection> {
+        val downloadedIds = downloadedSongs.map { it.id }.toSet()
+
+        // Build CompactRecents from recommendation history + persisted recent playback
+        val recentTracks = (engineRecents + MeowsicCacheManager.getRecentlyPlayed(appContext))
+            .distinctBy { it.id }
+            .filter { MeowsicFeedQualityFilter.isGenuineItem(it.id, it.title, it.artist) }
+            .take(12)
+        val compactRecents = if (recentTracks.isNotEmpty()) {
+            MeowsicHomeSection.CompactRecents(
+                items = recentTracks.map { song ->
+                    val isOffline = song.id in downloadedIds
+                    RecentCardUi(
+                        id = song.id,
+                        title = song.title,
+                        subtitle = if (isOffline) "Downloaded • ${song.artist}" else song.artist,
+                        thumbnailUrl = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(song.thumbnailUrl),
+                        showGreenCheck = isOffline,
+                        song = song
+                    )
+                }
+            )
+        } else null
+
+        if (page == null) {
+            return listOfNotNull(compactRecents)
         }
-        return if (url.length == 11) url else ""
+
+        val allowedSections = page.sections.filter { MeowsicFeedQualityFilter.isAllowedShelf(it.title) }
+
+        val allGenuineTracks = buildList {
+            allowedSections.filter { it.layout == HomeShelfLayout.SONG_LIST }.forEach { shelf ->
+                shelf.items.filterIsInstance<HomeFeedItem.Track>().forEach { add(it) }
+            }
+            page.heroTracks.forEach { add(it) }
+            allowedSections.filter { it.layout != HomeShelfLayout.SONG_LIST }.forEach { shelf ->
+                shelf.items.filterIsInstance<HomeFeedItem.Track>().forEach { add(it) }
+            }
+        }
+            .distinctBy { it.id }
+            .filter { MeowsicFeedQualityFilter.isGenuineItem(it.id, it.title, it.subtitle) }
+
+        val rankedQuickStart = MeowsicRecommendationEngine.rankWithExploration(
+            candidates = allGenuineTracks,
+            idSelector = { it.id },
+            titleSelector = { it.title },
+            subtitleSelector = { it.subtitle }
+        ).take(12)
+
+        val quickStartSection = if (rankedQuickStart.isNotEmpty()) {
+            MeowsicHomeSection.QuickStartPager(
+                tracks = rankedQuickStart.map { it.toTrackRowUi() }
+            )
+        } else null
+
+        val quickStartVisibleIds = rankedQuickStart.take(6).map { it.id }.toSet()
+        val trendingRaw = allowedSections
+            .filter {
+                it.layout == HomeShelfLayout.SONG_LIST &&
+                    (it.title.contains("trending", ignoreCase = true) ||
+                        it.title.contains("rising", ignoreCase = true))
+            }
+            .flatMap { it.items.filterIsInstance<HomeFeedItem.Track>() }
+            .filter { MeowsicFeedQualityFilter.isGenuineItem(it.id, it.title, it.subtitle) }
+            .ifEmpty { allGenuineTracks.filterNot { it.id in quickStartVisibleIds } }
+            .ifEmpty { allGenuineTracks.drop(3) }
+            .distinctBy { it.id }
+
+        val trendingSection = if (trendingRaw.isNotEmpty()) {
+            val rankedTrending = MeowsicRecommendationEngine.rankWithExploration(
+                candidates = trendingRaw,
+                idSelector = { it.id },
+                titleSelector = { it.title },
+                subtitleSelector = { it.subtitle }
+            ).take(3)
+            MeowsicHomeSection.TrendingTracks(
+                tracks = rankedTrending.map { it.toTrackRowUi() }
+            )
+        } else null
+
+        val moreLikeSections = mutableListOf<MeowsicHomeSection.MoreLikeArtist>()
+        val standardCarousels = mutableListOf<MeowsicHomeSection.StandardCarousel>()
+        val artistCandidates = mutableListOf<HomeFeedItem.Artist>()
+
+        allowedSections.forEach { shelf ->
+            val artistsInShelf = shelf.items.filterIsInstance<HomeFeedItem.Artist>()
+                .filter { MeowsicFeedQualityFilter.isGenuineItem(it.id, it.title, it.subtitle, it.id) }
+            if (artistsInShelf.isNotEmpty()) {
+                artistCandidates.addAll(artistsInShelf)
+            }
+
+            if (shelf.layout == HomeShelfLayout.SONG_LIST) return@forEach
+            if (shelf.items.all { it is HomeFeedItem.Artist }) return@forEach
+
+            val cards = shelf.items
+                .mapNotNull { item -> item.toFeedCardUi() }
+                .distinctBy { it.id }
+            if (cards.isEmpty()) return@forEach
+
+            val rankedCards = MeowsicRecommendationEngine.rankWithExploration(
+                candidates = cards,
+                idSelector = { it.id },
+                titleSelector = { it.title },
+                subtitleSelector = { it.subtitle }
+            )
+
+            val isMoreLike = shelf.strapline.equals("More like", ignoreCase = true) ||
+                shelf.title.startsWith("More like ", ignoreCase = true) ||
+                shelf.title.startsWith("Similar to ", ignoreCase = true)
+
+            if (isMoreLike) {
+                val artistName = shelf.title
+                    .removePrefix("More like ")
+                    .removePrefix("more like ")
+                    .removePrefix("Similar to ")
+                    .trim()
+                    .ifBlank { shelf.title }
+                val avatar = shelf.headerThumbnailUrl?.takeIf { it.isNotBlank() }
+                    ?: topArtists.firstOrNull { it.artistName.equals(artistName, ignoreCase = true) }
+                        ?.sampleThumbnailUrl?.takeIf { it.isNotBlank() }
+                    ?: rankedCards.firstOrNull()?.thumbnailUrl.orEmpty()
+                moreLikeSections.add(
+                    MeowsicHomeSection.MoreLikeArtist(
+                        key = "more_like_${shelf.key}",
+                        artistName = artistName,
+                        artistAvatarUrl = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(avatar),
+                        items = rankedCards
+                    )
+                )
+            } else {
+                standardCarousels.add(
+                    MeowsicHomeSection.StandardCarousel(
+                        key = shelf.key,
+                        title = shelf.title,
+                        items = rankedCards
+                    )
+                )
+            }
+        }
+
+        // Synthesize a personalized "More like [Top Artist]" block if InnerTube didn't return one
+        if (moreLikeSections.isEmpty() && topArtists.isNotEmpty()) {
+            val top = topArtists.first()
+            val matchedCards = standardCarousels
+                .asSequence()
+                .flatMap { it.items.asSequence() }
+                .filter { card ->
+                    card.title.contains(top.artistName, ignoreCase = true) ||
+                        card.subtitle.contains(top.artistName, ignoreCase = true)
+                }
+                .distinctBy { it.id }
+                .toList()
+            if (matchedCards.size >= 2) {
+                moreLikeSections.add(
+                    MeowsicHomeSection.MoreLikeArtist(
+                        key = "more_like_affinity_${top.artistName.hashCode()}",
+                        artistName = top.artistName,
+                        artistAvatarUrl = top.sampleThumbnailUrl.ifBlank { matchedCards.first().thumbnailUrl },
+                        items = matchedCards
+                    )
+                )
+            }
+        }
+
+        val mergedArtists = buildList {
+            val seenNames = mutableSetOf<String>()
+            val rankedRemote = MeowsicRecommendationEngine.rankWithExploration(
+                candidates = artistCandidates.distinctBy { it.id },
+                idSelector = { it.id },
+                titleSelector = { it.title },
+                subtitleSelector = { it.subtitle }
+            )
+            rankedRemote.forEach { artist ->
+                if (artist.thumbnailUrl.isNotBlank() && seenNames.add(artist.title.trim().lowercase())) {
+                    add(
+                        CircularArtistUi(
+                            id = artist.id,
+                            name = artist.title,
+                            avatarUrl = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(artist.thumbnailUrl)
+                        )
+                    )
+                }
+            }
+            topArtists.forEach { affinity ->
+                if (affinity.sampleThumbnailUrl.isNotBlank() &&
+                    MeowsicFeedQualityFilter.isGenuineItem(affinity.artistName, affinity.artistName, affinity.artistName) &&
+                    seenNames.add(affinity.artistName.trim().lowercase())
+                ) {
+                    add(
+                        CircularArtistUi(
+                            id = "affinity_${affinity.artistName.lowercase().hashCode()}",
+                            name = affinity.artistName,
+                            avatarUrl = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(affinity.sampleThumbnailUrl)
+                        )
+                    )
+                }
+            }
+        }
+        val circularArtistsSection = if (mergedArtists.isNotEmpty()) {
+            MeowsicHomeSection.CircularArtists(artists = mergedArtists)
+        } else null
+
+        return buildList {
+            quickStartSection?.let(::add)
+            compactRecents?.let(::add)
+            standardCarousels.take(2).forEach(::add)
+            trendingSection?.let(::add)
+            moreLikeSections.forEach(::add)
+            standardCarousels.drop(2).forEach(::add)
+            circularArtistsSection?.let(::add)
+        }
     }
 
-    private fun formatSeconds(seconds: Long): String {
-        val mins = seconds / 60
-        val secs = seconds % 60
-        return String.format(Locale.US, "%d:%02d", mins, secs)
+    private fun HomeFeedItem.Track.toTrackRowUi(): TrackRowUi = TrackRowUi(
+        id = id,
+        title = title,
+        artist = subtitle,
+        thumbnailUrl = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(thumbnailUrl),
+        isExplicit = isExplicit,
+        duration = duration
+    )
+
+    private fun HomeFeedItem.toFeedCardUi(): FeedCardUi? {
+        return when (this) {
+            is HomeFeedItem.Collection -> {
+                if (!MeowsicFeedQualityFilter.isGenuineItem(id, title, subtitle, id)) return null
+                val (typeLabel, cleanSub) = splitTypeLabelAndSubtitle(subtitle)
+                FeedCardUi(
+                    id = id,
+                    title = title,
+                    subtitle = cleanSub,
+                    thumbnailUrl = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(thumbnailUrl),
+                    typeLabel = typeLabel,
+                    showTitleBold = true,
+                    isAlbum = isAlbum,
+                    isTrack = false
+                )
+            }
+            is HomeFeedItem.Track -> {
+                if (!MeowsicFeedQualityFilter.isGenuineItem(id, title, subtitle)) return null
+                FeedCardUi(
+                    id = id,
+                    title = title,
+                    subtitle = subtitle,
+                    thumbnailUrl = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(thumbnailUrl),
+                    typeLabel = "Song",
+                    showTitleBold = true,
+                    isAlbum = false,
+                    isTrack = true
+                )
+            }
+            is HomeFeedItem.Artist -> null
+        }
     }
 
-    private fun formatViewsCount(views: Long): String {
+    private fun splitTypeLabelAndSubtitle(rawSubtitle: String): Pair<String?, String> {
+        val parts = rawSubtitle.split("•").map { it.trim() }.filter { it.isNotBlank() }
+        val first = parts.firstOrNull().orEmpty()
         return when {
-            views >= 1_000_000_000L -> String.format(Locale.US, "%.1fB views", views / 1_000_000_000.0)
-            views >= 1_000_000L -> String.format(Locale.US, "%.1fM views", views / 1_000_000.0)
-            views >= 1_000L -> String.format(Locale.US, "%.1fK views", views / 1_000.0)
-            else -> "$views views"
+            first.equals("Single", ignoreCase = true) ||
+                first.equals("EP", ignoreCase = true) ||
+                first.equals("Album", ignoreCase = true) ||
+                first.equals("Playlist", ignoreCase = true) -> {
+                first to parts.drop(1).joinToString(" • ").ifBlank { rawSubtitle }
+            }
+            else -> null to rawSubtitle
         }
+    }
+
+    private fun saveCachedFeedPage(page: HomeFeedPage) {
+        runCatching {
+            val root = JSONObject().apply {
+                put("heroTracks", JSONArray().apply {
+                    page.heroTracks.forEach { put(serializeItem(it)) }
+                })
+                put("sections", JSONArray().apply {
+                    page.sections.forEach { section ->
+                        put(JSONObject().apply {
+                            put("key", section.key)
+                            put("title", section.title)
+                            put("strapline", section.strapline ?: "")
+                            put("headerThumbnailUrl", section.headerThumbnailUrl ?: "")
+                            put("browseMoreId", section.browseMoreId ?: "")
+                            put("layout", section.layout.name)
+                            put("items", JSONArray().apply {
+                                section.items.forEach { put(serializeItem(it)) }
+                            })
+                        })
+                    }
+                })
+            }
+            File(appContext.filesDir, CACHE_FILE_NAME).writeText(root.toString())
+        }
+    }
+
+    private fun loadCachedFeedPage(): HomeFeedPage? {
+        return runCatching {
+            val file = File(appContext.filesDir, CACHE_FILE_NAME)
+            if (!file.exists()) return null
+            val root = JSONObject(file.readText())
+            val heroArr = root.optJSONArray("heroTracks") ?: JSONArray()
+            val heroTracks = buildList {
+                for (i in 0 until heroArr.length()) {
+                    val obj = heroArr.optJSONObject(i) ?: continue
+                    val track = deserializeItem(obj) as? HomeFeedItem.Track ?: continue
+                    if (MeowsicFeedQualityFilter.isGenuineItem(track.id, track.title, track.subtitle)) {
+                        add(track)
+                    }
+                }
+            }
+            val secArr = root.optJSONArray("sections") ?: JSONArray()
+            val sections = buildList {
+                for (i in 0 until secArr.length()) {
+                    val sObj = secArr.optJSONObject(i) ?: continue
+                    val title = sObj.optString("title")
+                    if (!MeowsicFeedQualityFilter.isAllowedShelf(title)) continue
+                    val itemsArr = sObj.optJSONArray("items") ?: continue
+                    val items = buildList {
+                        for (j in 0 until itemsArr.length()) {
+                            val iObj = itemsArr.optJSONObject(j) ?: continue
+                            val item = deserializeItem(iObj) ?: continue
+                            val browseId = if (item is HomeFeedItem.Collection || item is HomeFeedItem.Artist) item.id else null
+                            if (MeowsicFeedQualityFilter.isGenuineItem(item.id, item.title, item.subtitle, browseId)) {
+                                add(item)
+                            }
+                        }
+                    }
+                    if (items.isNotEmpty()) {
+                        val layout = runCatching {
+                            HomeShelfLayout.valueOf(sObj.optString("layout"))
+                        }.getOrDefault(HomeShelfLayout.CAROUSEL_PLAYLIST)
+                        add(
+                            HomeFeedSection(
+                                key = sObj.optString("key"),
+                                title = title,
+                                strapline = sObj.optString("strapline", "").takeIf { it.isNotBlank() },
+                                headerThumbnailUrl = sObj.optString("headerThumbnailUrl", "").takeIf { it.isNotBlank() },
+                                browseMoreId = sObj.optString("browseMoreId", "").takeIf { it.isNotBlank() },
+                                layout = layout,
+                                items = items
+                            )
+                        )
+                    }
+                }
+            }
+            if (sections.isEmpty()) null else HomeFeedPage(heroTracks = heroTracks, sections = sections)
+        }.getOrNull()
+    }
+
+    private fun serializeItem(item: HomeFeedItem): JSONObject = JSONObject().apply {
+        put("id", item.id)
+        put("title", item.title)
+        put("subtitle", item.subtitle)
+        put("thumbnailUrl", item.thumbnailUrl)
+        when (item) {
+            is HomeFeedItem.Track -> {
+                put("type", "track")
+                put("isExplicit", item.isExplicit)
+                put("durationMs", item.durationMs)
+                put("duration", item.duration)
+            }
+            is HomeFeedItem.Collection -> {
+                put("type", "collection")
+                put("isAlbum", item.isAlbum)
+            }
+            is HomeFeedItem.Artist -> {
+                put("type", "artist")
+            }
+        }
+    }
+
+    private fun deserializeItem(obj: JSONObject): HomeFeedItem? {
+        val id = obj.optString("id")
+        val title = obj.optString("title")
+        if (id.isBlank() || title.isBlank()) return null
+        val subtitle = obj.optString("subtitle")
+        val thumbnailUrl = obj.optString("thumbnailUrl")
+        return when (obj.optString("type")) {
+            "track" -> HomeFeedItem.Track(
+                id = id,
+                title = title,
+                subtitle = subtitle,
+                thumbnailUrl = thumbnailUrl,
+                isExplicit = obj.optBoolean("isExplicit", false),
+                durationMs = obj.optLong("durationMs", 0L),
+                duration = obj.optString("duration", "")
+            )
+            "collection" -> HomeFeedItem.Collection(
+                id = id,
+                title = title,
+                subtitle = subtitle,
+                thumbnailUrl = thumbnailUrl,
+                isAlbum = obj.optBoolean("isAlbum", false)
+            )
+            "artist" -> HomeFeedItem.Artist(
+                id = id,
+                title = title,
+                subtitle = subtitle,
+                thumbnailUrl = thumbnailUrl
+            )
+            else -> null
+        }
+    }
+
+    companion object {
+        private const val CACHE_FILE_NAME = "meowsic_home_feed_v2.json"
+        private val HOME_QUERY_OPTIONS = QueryOptions(
+            staleTimeMs = 10 * 60_000L,
+            gcTimeMs = 60 * 60_000L,
+            retryCount = 2
+        )
+        private val COLLECTION_QUERY_OPTIONS = QueryOptions(
+            staleTimeMs = 5 * 60_000L,
+            gcTimeMs = 30 * 60_000L,
+            retryCount = 2
+        )
     }
 }

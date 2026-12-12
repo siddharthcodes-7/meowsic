@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,12 +40,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.surya.meowsic.data.local.model.PlaylistWithCount
 import com.surya.meowsic.domain.Song
+import com.surya.meowsic.presentation.components.MeowsicIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,10 +57,15 @@ fun AddToPlaylistSheet(
     playlists: List<PlaylistWithCount>,
     onAddToPlaylist: (Long) -> Unit,
     onDismiss: () -> Unit,
-    onCreatePlaylist: (String) -> Unit
+    onCreatePlaylist: (String) -> Unit,
+    existingPlaylistIds: Set<String>? = null,
+    onRemoveFromPlaylist: ((Long) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNewNameDialog by remember { mutableStateOf(false) }
+    val libraryViewModel: LibraryViewModel = viewModel()
+    val playlistIdsBySong by libraryViewModel.playlistIdsBySong.collectAsState()
+    val resolvedExistingIds = existingPlaylistIds ?: playlistIdsBySong[song.id].orEmpty()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -115,11 +124,25 @@ fun AddToPlaylistSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(playlists, key = { it.playlist.id }) { item ->
+                        val isAlreadyAdded = item.playlist.id.toString() in resolvedExistingIds
+                        val countLabel = "${item.songCount} ${if (item.songCount == 1) "song" else "songs"}"
+                        val rowSubtitle = if (isAlreadyAdded) "$countLabel • Already added" else countLabel
+
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(20.dp))
-                                .clickable { onAddToPlaylist(item.playlist.id) },
+                                .clickable {
+                                    if (isAlreadyAdded) {
+                                        if (onRemoveFromPlaylist != null) {
+                                            onRemoveFromPlaylist(item.playlist.id)
+                                        } else {
+                                            libraryViewModel.removeSongFromPlaylist(item.playlist.id, song.id)
+                                        }
+                                    } else {
+                                        onAddToPlaylist(item.playlist.id)
+                                    }
+                                },
                             shape = RoundedCornerShape(20.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
@@ -142,11 +165,26 @@ fun AddToPlaylistSheet(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "${item.songCount} songs",
+                                        text = rowSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (isAlreadyAdded) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Icon(
+                                    imageVector = if (isAlreadyAdded) {
+                                        MeowsicIcons.AddedToPlaylistCheckCircle
+                                    } else {
+                                        MeowsicIcons.AddToPlaylistCircle
+                                    },
+                                    contentDescription = if (isAlreadyAdded) "Already added" else "Add to playlist",
+                                    tint = if (isAlreadyAdded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
                     }

@@ -2,7 +2,12 @@ package com.surya.meowsic.presentation.auth
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.Message
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -26,14 +31,15 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +61,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.surya.meowsic.data.auth.YouTubeAccountInfo
 import com.surya.meowsic.data.auth.YouTubeAccountManager
+import com.surya.meowsic.data.security.SecurityValidators
 import kotlinx.coroutines.launch
 
 @Composable
@@ -85,7 +92,44 @@ private fun YouTubeWebViewLoginDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isLoading by remember { mutableStateOf(true) }
+    var hasError by remember { mutableStateOf(false) }
     var hasHandledLogin by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    fun tryCaptureSession(url: String?) {
+        if (hasHandledLogin || url.isNullOrBlank()) return
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val urlCookie = cm.getCookie(url).orEmpty()
+        val musicCookie = cm.getCookie("https://music.youtube.com").orEmpty()
+        val ytCookie = cm.getCookie("https://www.youtube.com").orEmpty()
+        val effectiveCookie = mergeYouTubeCookies(musicCookie, mergeYouTubeCookies(urlCookie, ytCookie))
+        val hasSapisid = YouTubeAccountManager.extractSapisid(effectiveCookie) != null
+        val isTargetUrl = SecurityValidators.isYouTubeMusicMainHttpsUrl(url) ||
+            (SecurityValidators.isDomainOrSubdomainHttps(url, setOf("youtube.com")) && hasSapisid)
+
+        if (isTargetUrl && hasSapisid) {
+            hasHandledLogin = true
+            scope.launch {
+                val saved = YouTubeAccountManager.saveCookieAndFetchProfile(context, effectiveCookie)
+                if (saved) {
+                    webViewRef?.clearHistory()
+                    YouTubeAccountManager.clearWebViewSessionData()
+                    Toast.makeText(context, "Signed in to YouTube Music", Toast.LENGTH_SHORT).show()
+                    onLoginSuccess()
+                    onDismiss()
+                } else {
+                    hasHandledLogin = false
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            YouTubeAccountManager.clearWebViewSessionData()
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -97,7 +141,7 @@ private fun YouTubeWebViewLoginDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0F1318))
+                .background(MaterialTheme.colorScheme.background)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Top Action Bar
@@ -105,7 +149,7 @@ private fun YouTubeWebViewLoginDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .background(Color(0xFF171C22))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -113,13 +157,13 @@ private fun YouTubeWebViewLoginDialog(
                     Text(
                         text = "Sign in to YouTube Music",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close",
-                            tint = Color.White
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -132,64 +176,180 @@ private fun YouTubeWebViewLoginDialog(
                     AndroidView(
                         factory = { ctx ->
                             WebView(ctx).apply {
+                                webViewRef = this
                                 val cookieManager = CookieManager.getInstance()
                                 cookieManager.setAcceptCookie(true)
                                 cookieManager.setAcceptThirdPartyCookies(this, true)
 
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.userAgentString =
-                                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    databaseEnabled = true
+                                    javaScriptCanOpenWindowsAutomatically = true
+                                    setSupportMultipleWindows(true)
+                                    allowFileAccess = false
+                                    allowContentAccess = false
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    val baseUa = userAgentString ?: WebSettings.getDefaultUserAgent(ctx)
+                                    // Strip WebView markers so Google Sign-In never blocks with disallowed_useragent
+                                    userAgentString = baseUa
+                                        .replace("; wv", "")
+                                        .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+                                }
+
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?
+                                    ): Boolean {
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                        val popupWebView = WebView(ctx).apply {
+                                            webViewClient = object : WebViewClient() {
+                                                override fun shouldOverrideUrlLoading(
+                                                    w: WebView?,
+                                                    request: WebResourceRequest?
+                                                ): Boolean {
+                                                    val target = request?.url?.toString()
+                                                    if (SecurityValidators.isAllowedYouTubeLoginUrl(target) && target != null) {
+                                                        view?.loadUrl(target)
+                                                    }
+                                                    w?.destroy()
+                                                    return true
+                                                }
+                                            }
+                                        }
+                                        transport.webView = popupWebView
+                                        resultMsg.sendToTarget()
+                                        return true
+                                    }
+                                }
 
                                 webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): Boolean {
+                                        return !SecurityValidators.isAllowedYouTubeLoginUrl(
+                                            request?.url?.toString()
+                                        )
+                                    }
+
+                                    @Deprecated("Deprecated in Java")
+                                    override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                                        return !SecurityValidators.isAllowedYouTubeLoginUrl(url)
+                                    }
+
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         super.onPageStarted(view, url, favicon)
                                         isLoading = true
+                                        hasError = false
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
                                         isLoading = false
+                                        tryCaptureSession(url)
+                                    }
 
-                                        if (url != null && (url.startsWith("https://music.youtube.com") || url.startsWith("http://music.youtube.com"))) {
-                                            val cookie = CookieManager.getInstance().getCookie(url).orEmpty()
-                                            if (YouTubeAccountManager.extractSapisid(cookie) != null && !hasHandledLogin) {
-                                                hasHandledLogin = true
-                                                scope.launch {
-                                                    val saved = YouTubeAccountManager.saveCookieAndFetchProfile(context, cookie)
-                                                    if (saved) {
-                                                        Toast.makeText(context, "Signed in to YouTube Music", Toast.LENGTH_SHORT).show()
-                                                        onLoginSuccess()
-                                                        onDismiss()
-                                                    } else {
-                                                        hasHandledLogin = false
-                                                    }
-                                                }
-                                            }
+                                    override fun doUpdateVisitedHistory(
+                                        view: WebView?,
+                                        url: String?,
+                                        isReload: Boolean
+                                    ) {
+                                        super.doUpdateVisitedHistory(view, url, isReload)
+                                        tryCaptureSession(url)
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?
+                                    ) {
+                                        super.onReceivedError(view, request, error)
+                                        if (request?.isForMainFrame == true) {
+                                            isLoading = false
+                                            hasError = true
                                         }
                                     }
                                 }
 
-                                loadUrl(YouTubeAccountManager.LOGIN_URL)
+                                cookieManager.removeAllCookies {
+                                    cookieManager.flush()
+                                    post { loadUrl(YouTubeAccountManager.LOGIN_URL) }
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
 
                     if (isLoading) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.TopCenter),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent
+                        )
+                    }
+
+                    if (hasError) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.35f)),
+                                .background(MaterialTheme.colorScheme.background),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(color = Color(0xFF8CD3FF))
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Text(
+                                    text = "Couldn't load Google Sign-In",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = "Check your connection and try again.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = {
+                                        hasError = false
+                                        isLoading = true
+                                        webViewRef?.loadUrl(YouTubeAccountManager.LOGIN_URL)
+                                    },
+                                    shape = CircleShape
+                                ) {
+                                    Text("Retry", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun mergeYouTubeCookies(primary: String, secondary: String): String {
+    val cookieMap = linkedMapOf<String, String>()
+    fun absorb(raw: String) {
+        raw.split(";").forEach { part ->
+            val idx = part.indexOf('=')
+            if (idx > 0) {
+                val key = part.substring(0, idx).trim()
+                val value = part.substring(idx + 1).trim()
+                if (key.isNotEmpty()) cookieMap[key] = value
+            }
+        }
+    }
+    absorb(secondary)
+    absorb(primary)
+    return cookieMap.entries.joinToString("; ") { (k, v) -> "$k=$v" }
 }
 
 @Composable
@@ -201,7 +361,7 @@ private fun YouTubeAccountDetailsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF171C22),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(24.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,13 +378,13 @@ private fun YouTubeAccountDetailsDialog(
                     Surface(
                         modifier = Modifier.size(48.dp),
                         shape = CircleShape,
-                        color = Color(0xFF23292F)
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Person,
                                 contentDescription = null,
-                                tint = Color(0xFFD5DEE7),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -235,7 +395,7 @@ private fun YouTubeAccountDetailsDialog(
                     Text(
                         text = accountInfo.accountName.ifBlank { "YouTube Account" },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -243,7 +403,7 @@ private fun YouTubeAccountDetailsDialog(
                         Text(
                             text = accountInfo.channelHandle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.65f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -255,12 +415,12 @@ private fun YouTubeAccountDetailsDialog(
             Column(modifier = Modifier.padding(top = 8.dp)) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF1C3345)
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                 ) {
                     Text(
                         text = "Connected to YouTube Music",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFF8CD3FF),
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -268,7 +428,7 @@ private fun YouTubeAccountDetailsDialog(
                 Text(
                     text = "Your YouTube Music cookies are stored locally to personalize your feed and recommendations.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.7f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
@@ -279,8 +439,8 @@ private fun YouTubeAccountDetailsDialog(
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF3E1C1C),
-                    contentColor = Color(0xFFFFB4AB)
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
                 ),
                 shape = CircleShape
             ) {
@@ -292,7 +452,7 @@ private fun YouTubeAccountDetailsDialog(
                 onClick = onDismiss,
                 shape = CircleShape
             ) {
-                Text("Close", color = Color.White.copy(alpha = 0.85f))
+                Text("Close", color = MaterialTheme.colorScheme.onSurface)
             }
         }
     )
