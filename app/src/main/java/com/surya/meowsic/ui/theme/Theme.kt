@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 val LocalMeowsicDarkTheme = staticCompositionLocalOf { true }
+val LocalMeowsicMonochromeTheme = staticCompositionLocalOf { false }
 
 val MeowsicDarkColorScheme: ColorScheme = darkColorScheme(
     primary = Color(0xFFD0BCFF),
@@ -63,6 +64,7 @@ val MeowsicShapes = Shapes(
 fun MeowsicTheme(
     darkTheme: Boolean = true,
     dynamicColor: Boolean = true,
+    isMonochrome: Boolean = false,
     colorSchemeOverride: ColorScheme? = null,
     content: @Composable () -> Unit
 ) {
@@ -82,12 +84,18 @@ fun MeowsicTheme(
             if (window != null) {
                 window.statusBarColor = Color.Transparent.toArgb()
                 window.navigationBarColor = Color.Transparent.toArgb()
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
             }
         }
     }
 
-    CompositionLocalProvider(LocalMeowsicDarkTheme provides darkTheme) {
+    CompositionLocalProvider(
+        LocalMeowsicDarkTheme provides darkTheme,
+        LocalMeowsicMonochromeTheme provides isMonochrome
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,
