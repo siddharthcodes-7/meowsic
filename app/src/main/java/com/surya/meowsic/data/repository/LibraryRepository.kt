@@ -5,7 +5,9 @@ import com.surya.meowsic.data.local.database.MeowsicDatabase
 import com.surya.meowsic.data.local.entities.PlaylistEntity
 import com.surya.meowsic.data.local.mapper.toDomain
 import com.surya.meowsic.data.local.mapper.toEntity
+import com.surya.meowsic.data.local.model.PlaylistMembershipRow
 import com.surya.meowsic.data.local.model.PlaylistWithCount
+import com.surya.meowsic.data.security.SecurityValidators
 import com.surya.meowsic.domain.Song
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -26,12 +28,14 @@ class LibraryRepository(private val db: MeowsicDatabase) {
 
     fun isLiked(songId: String): Flow<Boolean> = likedSongDao.isLiked(songId)
 
-    suspend fun toggleLike(song: Song) {
+    suspend fun toggleLike(song: Song): Boolean {
         val isCurrentlyLiked = likedSongDao.isLikedDirect(song.id)
-        if (isCurrentlyLiked) {
+        return if (isCurrentlyLiked) {
             likedSongDao.unlikeSong(song.id)
+            false
         } else {
             likedSongDao.likeSong(song.toEntity())
+            true
         }
     }
 
@@ -39,6 +43,9 @@ class LibraryRepository(private val db: MeowsicDatabase) {
 
     fun observePlaylistsWithCount(): Flow<List<PlaylistWithCount>> =
         playlistDao.observePlaylistsWithCount()
+
+    fun observeAllPlaylistMemberships(): Flow<List<PlaylistMembershipRow>> =
+        playlistDao.observeAllPlaylistMemberships()
 
     fun observePlaylistThumbnails(): Flow<Map<Long, List<String>>> =
         playlistDao.observeAllPlaylistThumbnails().map { thumbnails ->
@@ -78,8 +85,8 @@ class LibraryRepository(private val db: MeowsicDatabase) {
         val coversDir = File(context.filesDir, "playlist_covers")
         val playlist = playlistDao.getPlaylistById(playlistId)
         playlist?.coverImagePath?.let { coverPath ->
-            val coverFile = File(coverPath)
-            if (coverFile.exists()) {
+            val coverFile = SecurityValidators.resolveContainedFile(coversDir, File(coverPath))
+            if (coverFile != null && coverFile.exists()) {
                 coverFile.delete()
             }
         }

@@ -6,6 +6,8 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import com.surya.meowsic.data.recommendation.MeowsicFeedQualityFilter
+import com.surya.meowsic.data.recommendation.MeowsicRecommendationEngine
 import com.surya.meowsic.data.stream.YouTubeStreamResolver
 import okhttp3.OkHttpClient
 
@@ -13,6 +15,8 @@ class MeowsicApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        MeowsicFeedQualityFilter.init(this)
+        MeowsicRecommendationEngine.init(this)
         YouTubeStreamResolver.initialize()
     }
 

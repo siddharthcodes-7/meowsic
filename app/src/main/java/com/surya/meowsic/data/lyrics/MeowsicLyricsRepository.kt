@@ -1,6 +1,9 @@
 package com.surya.meowsic.data.lyrics
 
 import com.surya.meowsic.data.auth.YouTubeAccountManager
+import com.surya.meowsic.data.cache.MeowsicQueryClient
+import com.surya.meowsic.data.cache.MeowsicQueryKeys
+import com.surya.meowsic.data.cache.QueryOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,21 +22,55 @@ class MeowsicLyricsRepository(
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 ) {
-    private val cache = LinkedHashMap<String, MeowsicLyrics>(60, 0.75f, true)
+    private companion object {
+        val LYRICS_QUERY_OPTIONS = QueryOptions(
+            staleTimeMs = 24 * 60 * 60_000L,
+            gcTimeMs = 24 * 60 * 60_000L,
+            retryCount = 1
+        )
+    }
 
     suspend fun fetchLyrics(
         videoId: String,
         title: String,
         artist: String,
-        durationSeconds: Int = 0
+        durationSeconds: Int = 0,
+        forceRefresh: Boolean = false
     ): MeowsicLyrics? = withContext(Dispatchers.IO) {
         val cleanVideoId = videoId.trim()
         if (cleanVideoId.isBlank()) return@withContext null
 
-        synchronized(cache) {
-            cache[cleanVideoId]?.let { return@withContext it }
-        }
+        MeowsicQueryClient.fetchQuery(
+            key = MeowsicQueryKeys.lyrics(cleanVideoId),
+            options = LYRICS_QUERY_OPTIONS,
+            forceRefresh = forceRefresh
+        ) {
+            fetchLyricsUncached(cleanVideoId, title, artist, durationSeconds)
+        }.getOrNull()
+    }
 
+    fun prefetchLyrics(
+        videoId: String,
+        title: String,
+        artist: String,
+        durationSeconds: Int = 0
+    ) {
+        val cleanVideoId = videoId.trim()
+        if (cleanVideoId.isBlank()) return
+        MeowsicQueryClient.prefetchQuery(
+            key = MeowsicQueryKeys.lyrics(cleanVideoId),
+            options = LYRICS_QUERY_OPTIONS
+        ) {
+            fetchLyricsUncached(cleanVideoId, title, artist, durationSeconds)
+        }
+    }
+
+    private fun fetchLyricsUncached(
+        cleanVideoId: String,
+        title: String,
+        artist: String,
+        durationSeconds: Int
+    ): MeowsicLyrics? {
         val cleanTitle = MeowsicLyricsParser.cleanTrackTitle(title)
         val cleanArtist = MeowsicLyricsParser.cleanArtistName(artist)
 
@@ -51,14 +88,10 @@ class MeowsicLyricsRepository(
         }
 
         if (lyrics != null && !lyrics.isEmpty) {
-            val romanized = MeowsicLyricsRomanizer.romanizeLyrics(lyrics)
-            synchronized(cache) {
-                cache[cleanVideoId] = romanized
-            }
-            return@withContext romanized
+            return MeowsicLyricsRomanizer.romanizeLyrics(lyrics)
         }
 
-        null
+        return null
     }
 
     private fun fetchFromLrclibGet(

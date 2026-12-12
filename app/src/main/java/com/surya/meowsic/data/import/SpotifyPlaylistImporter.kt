@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.surya.meowsic.data.local.database.MeowsicDatabase
 import com.surya.meowsic.data.repository.LibraryRepository
+import com.surya.meowsic.data.security.SecurityValidators
 import com.surya.meowsic.domain.Song
 import com.surya.meowsic.presentation.search.SearchViewModel
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
@@ -31,11 +31,16 @@ sealed class SpotifyImportProgress {
 
 object SpotifyPlaylistImporter {
 
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+    private val SPOTIFY_PLAYLIST_ID_REGEX = Regex("^[A-Za-z0-9]{6,40}$")
+
     private val httpClient = OkHttpClient.Builder()
+        .dns(SecurityValidators.ssrfSafeDns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val _progress = MutableStateFlow<SpotifyImportProgress>(SpotifyImportProgress.Idle)
@@ -56,11 +61,19 @@ object SpotifyPlaylistImporter {
             return@withContext
         }
 
+        if (SecurityValidators.parseAllowedHttpsUrl(trimmed, SecurityValidators.SPOTIFY_ALLOWED_HOSTS) == null) {
+            _progress.value = SpotifyImportProgress.Error(
+                "Invalid Spotify playlist link. Expected an HTTPS link from open.spotify.com, spotify.link, or spoti.fi."
+            )
+            return@withContext
+        }
+
         _progress.value = SpotifyImportProgress.FetchingSpotify
 
-        // 1. Resolve redirect if shortlink
+        // 1. Resolve redirect safely if shortlink
         val finalUrl = resolveRedirectIfNeeded(trimmed)
         val playlistId = Regex("playlist/([A-Za-z0-9]+)").find(finalUrl)?.groupValues?.getOrNull(1)
+            ?.takeIf { SPOTIFY_PLAYLIST_ID_REGEX.matches(it) }
         if (playlistId.isNullOrBlank()) {
             _progress.value = SpotifyImportProgress.Error("Invalid Spotify playlist link. Expected format: open.spotify.com/playlist/...")
             return@withContext
@@ -103,31 +116,32 @@ object SpotifyPlaylistImporter {
     }
 
     private fun resolveRedirectIfNeeded(url: String): String {
+        val parsed = SecurityValidators.parseAllowedHttpsUrl(
+            url,
+            SecurityValidators.SPOTIFY_ALLOWED_HOSTS
+        ) ?: return ""
         return try {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                resp.request.url.toString()
-            }
+            SecurityValidators.executeSafeHttpsRequest(
+                client = httpClient,
+                initialUrl = parsed.toString(),
+                allowedHosts = SecurityValidators.SPOTIFY_ALLOWED_HOSTS,
+                headers = mapOf("User-Agent" to USER_AGENT)
+            )?.finalUrl.orEmpty()
         } catch (_: Exception) {
-            url
+            ""
         }
     }
 
     private fun fetchSpotifyEmbedData(playlistId: String): Pair<String, List<Pair<String, String>>>? {
+        if (!SPOTIFY_PLAYLIST_ID_REGEX.matches(playlistId)) return null
         return try {
             val embedUrl = "https://open.spotify.com/embed/playlist/$playlistId"
-            val req = Request.Builder()
-                .url(embedUrl)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
-                .build()
-
-            val html = httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string().orEmpty()
-            }
+            val html = SecurityValidators.executeSafeHttpsRequest(
+                client = httpClient,
+                initialUrl = embedUrl,
+                allowedHosts = SecurityValidators.SPOTIFY_ALLOWED_HOSTS,
+                headers = mapOf("User-Agent" to USER_AGENT)
+            )?.body ?: return null
 
             val scriptMatch = Regex("<script id=\"__NEXT_DATA__\" type=\"application/json\">(.*?)</script>", RegexOption.DOT_MATCHES_ALL)
                 .find(html)?.groupValues?.getOrNull(1) ?: return null

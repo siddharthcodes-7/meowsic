@@ -10,7 +10,7 @@ import com.surya.meowsic.data.local.entities.SongEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-abstract class LikedSongDao {
+abstract class LikedSongDao : SafeSongDao {
 
     @Query("""
         SELECT s.* FROM songs s 
@@ -34,12 +34,9 @@ abstract class LikedSongDao {
     @Query("DELETE FROM liked_songs WHERE songId = :songId")
     abstract suspend fun deleteLikedSong(songId: String): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    protected abstract suspend fun upsertSongInternal(song: SongEntity)
-
     @Transaction
     open suspend fun likeSong(song: SongEntity) {
-        upsertSongInternal(song)
+        safeUpsertSong(song)
         insertLikedSong(LikedSongEntity(songId = song.songId, likedAt = System.currentTimeMillis()))
     }
 

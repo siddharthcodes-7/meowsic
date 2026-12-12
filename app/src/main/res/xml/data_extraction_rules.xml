@@ -1,19 +1,17 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="meowsic_yt_auth.xml" />
+        <exclude domain="sharedpref" path="meowsic_together_prefs.xml" />
+        <exclude domain="sharedpref" path="meowsic_persistent_store.xml" />
+        <exclude domain="file" path="downloads" />
+        <exclude domain="file" path="meowsic_user_taste_v2.json" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="meowsic_yt_auth.xml" />
+        <exclude domain="sharedpref" path="meowsic_together_prefs.xml" />
+        <exclude domain="sharedpref" path="meowsic_persistent_store.xml" />
+        <exclude domain="file" path="downloads" />
+        <exclude domain="file" path="meowsic_user_taste_v2.json" />
     </device-transfer>
-    -->
 </data-extraction-rules>

@@ -10,6 +10,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     defaultConfig {
@@ -23,7 +24,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 
@@ -45,7 +52,11 @@ dependencies {
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.25.2")
     implementation("io.coil-kt:coil-compose:2.6.0")
 
-    // Haze: real backdrop blur for Liquid Glass chrome (API 31+ blur, API 26-30 tinted fallback)
+    // Real Liquid Glass backdrop blur, vibrancy & AGSL lens refraction (API 31+ blur, API 33+ shaders)
+    implementation("io.github.kyant0:backdrop:2.0.0")
+    implementation("io.github.kyant0:shapes:1.2.0")
+
+    // Haze: kept for legacy components
     implementation("dev.chrisbanes.haze:haze:1.5.1")
 
     // ExoPlayer / Media3
@@ -69,6 +80,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
+    implementation("androidx.graphics:graphics-shapes:1.1.0")
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

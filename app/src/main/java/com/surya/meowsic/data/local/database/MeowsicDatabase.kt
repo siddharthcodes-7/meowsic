@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.surya.meowsic.data.local.dao.LikedSongDao
 import com.surya.meowsic.data.local.dao.PlaylistDao
 import com.surya.meowsic.data.local.dao.SongDao
@@ -19,7 +21,7 @@ import com.surya.meowsic.data.local.entities.SongEntity
         PlaylistEntity::class,
         PlaylistSongEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class MeowsicDatabase : RoomDatabase() {
@@ -30,6 +32,42 @@ abstract class MeowsicDatabase : RoomDatabase() {
 
     companion object {
         private const val DATABASE_NAME = "meowsic.db"
+
+        /**
+         * Non-destructive migration converting playlist_songs from a surrogate auto-generated primary
+         * key to a true Many-to-Many composite primary key (playlistId, songId) while preserving 100%
+         * of existing songs, liked_songs, playlists, custom cover paths, and playlist memberships.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playlist_songs_new` (
+                        `playlistId` INTEGER NOT NULL,
+                        `songId` TEXT NOT NULL,
+                        `position` INTEGER NOT NULL,
+                        `addedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`playlistId`, `songId`),
+                        FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`songId`) REFERENCES `songs`(`songId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `playlist_songs_new` (`playlistId`, `songId`, `position`, `addedAt`)
+                    SELECT ps.`playlistId`, ps.`songId`, ps.`position`, ps.`addedAt`
+                    FROM `playlist_songs` ps
+                    INNER JOIN `playlists` p ON p.`id` = ps.`playlistId`
+                    INNER JOIN `songs` s ON s.`songId` = ps.`songId`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `playlist_songs`")
+                db.execSQL("ALTER TABLE `playlist_songs_new` RENAME TO `playlist_songs`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_playlistId` ON `playlist_songs` (`playlistId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_songs_songId` ON `playlist_songs` (`songId`)")
+            }
+        }
 
         @Volatile
         private var INSTANCE: MeowsicDatabase? = null
@@ -46,7 +84,8 @@ abstract class MeowsicDatabase : RoomDatabase() {
                 MeowsicDatabase::class.java,
                 DATABASE_NAME
             )
-            // No fallbackToDestructiveMigration - all future schema changes use proper Migrations
+            // No fallbackToDestructiveMigration - all schema changes use explicit non-destructive Migrations
+            .addMigrations(MIGRATION_1_2)
             .build()
         }
     }

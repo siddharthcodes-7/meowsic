@@ -9,15 +9,16 @@ import androidx.room.Update
 import com.surya.meowsic.data.local.entities.PlaylistEntity
 import com.surya.meowsic.data.local.entities.PlaylistSongEntity
 import com.surya.meowsic.data.local.entities.SongEntity
+import com.surya.meowsic.data.local.model.PlaylistMembershipRow
 import com.surya.meowsic.data.local.model.PlaylistSongThumbnail
 import com.surya.meowsic.data.local.model.PlaylistWithCount
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-abstract class PlaylistDao {
+abstract class PlaylistDao : SafeSongDao {
 
     @Query("""
-        SELECT p.*, COUNT(ps.id) AS songCount 
+        SELECT p.*, COUNT(ps.songId) AS songCount 
         FROM playlists p 
         LEFT JOIN playlist_songs ps ON p.id = ps.playlistId 
         GROUP BY p.id 
@@ -32,6 +33,9 @@ abstract class PlaylistDao {
         ORDER BY ps.playlistId, ps.position ASC
     """)
     abstract fun observeAllPlaylistThumbnails(): Flow<List<PlaylistSongThumbnail>>
+
+    @Query("SELECT playlistId, songId FROM playlist_songs")
+    abstract fun observeAllPlaylistMemberships(): Flow<List<PlaylistMembershipRow>>
 
     @Query("SELECT * FROM playlists WHERE id = :playlistId")
     abstract fun observePlaylistById(playlistId: Long): Flow<PlaylistEntity?>
@@ -61,7 +65,7 @@ abstract class PlaylistDao {
     @Query("SELECT EXISTS(SELECT 1 FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId)")
     abstract suspend fun isSongInPlaylistDirect(playlistId: Long, songId: String): Boolean
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     abstract suspend fun insertPlaylist(playlist: PlaylistEntity): Long
 
     @Update
@@ -91,15 +95,9 @@ abstract class PlaylistDao {
     @Query("UPDATE playlists SET updatedAt = :updatedAt WHERE id = :playlistId")
     abstract suspend fun updatePlaylistTimestamp(playlistId: Long, updatedAt: Long = System.currentTimeMillis())
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    protected abstract suspend fun upsertSongInternal(song: SongEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    protected abstract suspend fun upsertSongsInternal(songs: List<SongEntity>)
-
     @Transaction
     open suspend fun addSongToPlaylist(playlistId: Long, song: SongEntity): Boolean {
-        upsertSongInternal(song)
+        safeUpsertSong(song)
         val currentMax = getMaxPosition(playlistId) ?: -1
         val newPosition = currentMax + 1
         val insertedId = insertPlaylistSong(
@@ -120,7 +118,7 @@ abstract class PlaylistDao {
     @Transaction
     open suspend fun addSongsToPlaylist(playlistId: Long, songs: List<SongEntity>): Int {
         if (songs.isEmpty()) return 0
-        upsertSongsInternal(songs)
+        songs.forEach { safeUpsertSong(it) }
         var currentMax = getMaxPosition(playlistId) ?: -1
         var addedCount = 0
         val now = System.currentTimeMillis()

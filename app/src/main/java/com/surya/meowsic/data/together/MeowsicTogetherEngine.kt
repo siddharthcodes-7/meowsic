@@ -3,6 +3,7 @@ package com.surya.meowsic.data.together
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.surya.meowsic.data.security.SecurityValidators
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -128,9 +129,10 @@ object MeowsicTogetherEngine {
     private val _state = MutableStateFlow(TogetherUiState())
     val state: StateFlow<TogetherUiState> = _state.asStateFlow()
 
-    // Dedicated WebSocket client with zero readTimeout (required for persistent WebSockets)
+    // Dedicated WebSocket client with zero readTimeout and SSRF-safe DNS
     private val wsClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(SecurityValidators.ssrfSafeDns)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
@@ -164,14 +166,14 @@ object MeowsicTogetherEngine {
         prefs = sp
 
         val rawCustomServer = sp.getString(KEY_CUSTOM_SERVER, "").orEmpty().trim()
-        val validCustomServer = if (rawCustomServer.isNotBlank() &&
-            !rawCustomServer.startsWith("wss://", ignoreCase = true) &&
-            !rawCustomServer.startsWith("ws://", ignoreCase = true)
-        ) {
-            sp.edit().remove(KEY_CUSTOM_SERVER).apply()
-            ""
+        val validCustomServer = if (rawCustomServer.isNotBlank()) {
+            SecurityValidators.validatePublicWssUrl(rawCustomServer).orEmpty().also { validated ->
+                if (validated.isEmpty()) {
+                    sp.edit().remove(KEY_CUSTOM_SERVER).apply()
+                }
+            }
         } else {
-            rawCustomServer
+            ""
         }
 
         val displayName = sp.getString(KEY_DISPLAY_NAME, "").orEmpty()
@@ -214,10 +216,11 @@ object MeowsicTogetherEngine {
 
     fun connect(serverUrl: String? = null) {
         val raw = (serverUrl ?: _state.value.customServerUrl).trim()
-        val targetUrl = if (raw.isBlank()) DEFAULT_SERVER_URL else raw
+        val candidateUrl = if (raw.isBlank()) DEFAULT_SERVER_URL else raw
+        val targetUrl = SecurityValidators.validatePublicWssUrl(candidateUrl)
 
-        if (!targetUrl.startsWith("wss://", ignoreCase = true) && !targetUrl.startsWith("ws://", ignoreCase = true)) {
-            val errorMsg = "Invalid server URL (must start with wss://)"
+        if (targetUrl == null) {
+            val errorMsg = "Invalid server URL (must be a public wss:// address)"
             _state.update {
                 it.copy(
                     connectionState = TogetherConnectionState.Error(errorMsg),
@@ -1100,7 +1103,10 @@ object MeowsicTogetherEngine {
 
     fun updateDisplayName(name: String) {
         val clean = name.trim()
-        prefs?.edit()?.putString(KEY_DISPLAY_NAME, clean)?.apply()
+        // Persist only non-blank names (e.g., when creating/joining a room); never inject a fallback default during editing.
+        if (clean.isNotBlank()) {
+            prefs?.edit()?.putString(KEY_DISPLAY_NAME, clean)?.apply()
+        }
         _state.update { it.copy(myDisplayName = clean) }
     }
 
@@ -1109,8 +1115,15 @@ object MeowsicTogetherEngine {
         if (clean.isBlank()) {
             prefs?.edit()?.remove(KEY_CUSTOM_SERVER)?.apply()
             _state.update { it.copy(customServerUrl = "") }
+            return
+        }
+        val validated = SecurityValidators.validatePublicWssUrl(clean)
+        if (validated != null) {
+            prefs?.edit()?.putString(KEY_CUSTOM_SERVER, validated)?.apply()
+            _state.update { it.copy(customServerUrl = validated) }
         } else {
-            prefs?.edit()?.putString(KEY_CUSTOM_SERVER, clean)?.apply()
+            // Do not persist unvalidated/unsafe URLs; connect() enforces strict wss:// + SSRF validation
+            prefs?.edit()?.remove(KEY_CUSTOM_SERVER)?.apply()
             _state.update { it.copy(customServerUrl = clean) }
         }
     }

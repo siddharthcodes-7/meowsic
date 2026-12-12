@@ -13,6 +13,11 @@ data class PlaylistSongThumbnail(
     val thumbnailUrl: String
 )
 
+data class PlaylistMembershipRow(
+    val playlistId: Long,
+    val songId: String
+)
+
 data class PlaylistSummary(
     val id: Long,
     val name: String,

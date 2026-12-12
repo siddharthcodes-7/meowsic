@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.surya.meowsic.data.auth.YouTubeAccountManager
+import com.surya.meowsic.data.preferences.MeowsicAppearancePrefs
+import com.surya.meowsic.data.security.SecurityValidators
 import com.surya.meowsic.data.stream.NewPipeDownloader
 import com.surya.meowsic.data.stream.YouTubeStreamResolver
 import com.surya.meowsic.domain.Song
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -70,11 +73,25 @@ object MeowsicDownloadManager {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(SecurityValidators.ssrfSafeDns)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
+            .addNetworkInterceptor { chain ->
+                val req = chain.request()
+                val cleanedReq = if (!SecurityValidators.isDomainOrSubdomainHttps(
+                        req.url.toString(),
+                        SecurityValidators.YOUTUBE_COOKIE_BASE_DOMAINS
+                    )
+                ) {
+                    req.newBuilder().removeHeader("Cookie").build()
+                } else {
+                    req
+                }
+                chain.proceed(cleanedReq)
+            }
             .build()
     }
 
@@ -119,9 +136,8 @@ object MeowsicDownloadManager {
         return dir
     }
 
-    private fun safeId(videoId: String): String {
-        val clean = videoId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        return clean.ifBlank { videoId.hashCode().toString() }
+    private fun validatedIdOrNull(videoId: String?): String? {
+        return SecurityValidators.sanitizeValidatedMediaId(videoId)
     }
 
     private fun reloadIndexFromDisk(dir: File) {
@@ -140,20 +156,23 @@ object MeowsicDownloadManager {
                 val arr = JSONArray(raw)
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id", "").trim()
+                    val id = validatedIdOrNull(obj.optString("id", ""))
                     val audioPath = obj.optString("localAudioPath", "").trim()
-                    if (id.isBlank() || audioPath.isBlank()) {
+                    if (id == null || audioPath.isBlank()) {
                         needsPrune = true
                         continue
                     }
-                    val audioFile = File(audioPath)
-                    if (!audioFile.exists() || audioFile.length() <= 0L) {
+                    val audioFile = SecurityValidators.resolveContainedFile(dir, File(audioPath))
+                    if (audioFile == null || !audioFile.exists() || audioFile.length() <= 0L) {
                         needsPrune = true
                         continue
                     }
                     val thumbPath = obj.optString("localThumbPath", "").trim()
-                    val verifiedThumbPath = if (thumbPath.isNotBlank() && File(thumbPath).let { it.exists() && it.length() > 0L }) {
-                        thumbPath
+                    val containedThumb = if (thumbPath.isNotBlank()) {
+                        SecurityValidators.resolveContainedFile(dir, File(thumbPath))
+                    } else null
+                    val verifiedThumbPath = if (containedThumb != null && containedThumb.exists() && containedThumb.length() > 0L) {
+                        containedThumb.absolutePath
                     } else ""
 
                     loaded.add(
@@ -196,7 +215,7 @@ object MeowsicDownloadManager {
      * Downloads audio and cover art for [song] into internal app storage.
      */
     fun downloadSong(context: Context, song: Song, durationMs: Long = 0L) {
-        if (song.id.isBlank()) return
+        val sId = validatedIdOrNull(song.id) ?: return
         val appContext = context.applicationContext
         val dir = ensureDir(appContext)
         if (!initialized) {
@@ -204,29 +223,34 @@ object MeowsicDownloadManager {
         }
 
         // Prevent duplicate concurrent downloads for the same track
-        if (activeJobs[song.id]?.isActive == true) {
+        if (activeJobs[sId]?.isActive == true) {
             return
         }
 
         // If already downloaded & valid on disk, ensure state reflects Downloaded
-        val existingUri = getLocalAudioUri(song.id)
-        if (existingUri != null && _downloadedSongs.value.any { it.id == song.id }) {
-            updateDownloadState(song.id, DownloadStatus.Downloaded)
+        val existingUri = getLocalAudioUri(sId)
+        if (existingUri != null && _downloadedSongs.value.any { it.id == sId }) {
+            updateDownloadState(sId, DownloadStatus.Downloaded)
             return
         }
 
+        val partFile = SecurityValidators.resolveContainedChild(dir, "$sId.part") ?: return
+        val finalFile = SecurityValidators.resolveContainedChild(dir, "$sId.audio") ?: return
+        val thumbPartFile = SecurityValidators.resolveContainedChild(dir, "$sId.jpg.part") ?: return
+        val thumbFile = SecurityValidators.resolveContainedChild(dir, "$sId.jpg") ?: return
+
         val job = scope.launch {
-            val sId = safeId(song.id)
-            val partFile = File(dir, "$sId.part")
-            val finalFile = File(dir, "$sId.audio")
-            val thumbPartFile = File(dir, "$sId.jpg.part")
-            val thumbFile = File(dir, "$sId.jpg")
 
             try {
-                updateDownloadState(song.id, DownloadStatus.Downloading(0f))
+                updateDownloadState(sId, DownloadStatus.Downloading(0f))
 
-                // 1. Resolve playable stream URL
-                var streamUrl = YouTubeStreamResolver.resolveAudioUrl(song.id, forceRefresh = false)
+                // 1. Resolve playable stream URL honoring user's Download quality preference
+                val targetQuality = MeowsicAppearancePrefs.downloadQuality.value
+                var streamUrl = YouTubeStreamResolver.resolveAudioStream(
+                    videoIdOrUrl = sId,
+                    forceRefresh = false,
+                    downloadQuality = targetQuality
+                )
                 if (streamUrl.isNullOrBlank()) {
                     throw IllegalStateException("Could not resolve audio stream")
                 }
@@ -237,15 +261,19 @@ object MeowsicDownloadManager {
                         url = streamUrl,
                         destFile = partFile,
                         onProgress = { progress ->
-                            updateDownloadState(song.id, DownloadStatus.Downloading(progress))
+                            updateDownloadState(sId, DownloadStatus.Downloading(progress))
                         }
                     )
                 }
 
                 if (downloaded.isFailure && downloaded.exceptionOrNull() !is CancellationException) {
-                    Log.w(TAG, "Initial download stream failed for ${song.id}, refreshing stream URL", downloaded.exceptionOrNull())
-                    YouTubeStreamResolver.invalidate(song.id)
-                    val refreshedUrl = YouTubeStreamResolver.resolveAudioUrl(song.id, forceRefresh = true)
+                    Log.w(TAG, "Initial download stream failed for $sId, refreshing stream URL", downloaded.exceptionOrNull())
+                    YouTubeStreamResolver.invalidate(sId)
+                    val refreshedUrl = YouTubeStreamResolver.resolveAudioStream(
+                        videoIdOrUrl = sId,
+                        forceRefresh = true,
+                        downloadQuality = targetQuality
+                    )
                     if (!refreshedUrl.isNullOrBlank()) {
                         streamUrl = refreshedUrl
                         if (partFile.exists()) partFile.delete()
@@ -254,7 +282,7 @@ object MeowsicDownloadManager {
                                 url = refreshedUrl,
                                 destFile = partFile,
                                 onProgress = { progress ->
-                                    updateDownloadState(song.id, DownloadStatus.Downloading(progress))
+                                    updateDownloadState(sId, DownloadStatus.Downloading(progress))
                                 }
                             )
                         }
@@ -277,7 +305,7 @@ object MeowsicDownloadManager {
                 }
 
                 // 4. Download cover artwork locally for 100% offline display
-                val highResThumbUrl = upgradeThumbUrl(song.thumbnailUrl, song.id)
+                val highResThumbUrl = upgradeThumbUrl(song.thumbnailUrl, sId)
                 val localThumbPath = if (highResThumbUrl.isNotBlank()) {
                     val artSuccess = runCatching {
                         downloadSmallFile(highResThumbUrl, thumbPartFile)
@@ -296,7 +324,7 @@ object MeowsicDownloadManager {
                 // 5. Persist metadata entry
                 val resolvedDurationMs = if (durationMs > 0L) durationMs else parseDurationTextMs(song.duration)
                 val entry = DownloadedSong(
-                    id = song.id,
+                    id = sId,
                     title = song.title,
                     artist = song.artist,
                     durationMs = resolvedDurationMs,
@@ -308,53 +336,54 @@ object MeowsicDownloadManager {
                 )
 
                 synchronized(indexLock) {
-                    val updatedList = (_downloadedSongs.value.filterNot { it.id == song.id } + entry)
+                    val updatedList = (_downloadedSongs.value.filterNot { it.id == sId } + entry)
                         .sortedByDescending { it.downloadedAt }
                     writeIndexLocked(dir, updatedList)
                     _downloadedSongs.value = updatedList
                 }
 
-                updateDownloadState(song.id, DownloadStatus.Downloaded)
+                updateDownloadState(sId, DownloadStatus.Downloaded)
                 Log.d(TAG, "Successfully downloaded ${song.title} (${formatFileSize(finalFile.length())})")
             } catch (ce: CancellationException) {
                 if (partFile.exists()) partFile.delete()
                 if (thumbPartFile.exists()) thumbPartFile.delete()
                 val hasComplete = finalFile.exists() && finalFile.length() > 0L
                 updateDownloadState(
-                    song.id,
+                    sId,
                     if (hasComplete) DownloadStatus.Downloaded else DownloadStatus.NotDownloaded
                 )
                 throw ce
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to download ${song.title} (${song.id})", e)
+                Log.e(TAG, "Failed to download ${song.title} ($sId)", e)
                 if (partFile.exists()) partFile.delete()
                 if (thumbPartFile.exists()) thumbPartFile.delete()
                 updateDownloadState(
-                    song.id,
+                    sId,
                     DownloadStatus.Failed(e.localizedMessage ?: "Download failed")
                 )
             } finally {
-                activeJobs.remove(song.id)
+                activeJobs.remove(sId)
             }
         }
 
-        activeJobs[song.id] = job
+        activeJobs[sId] = job
     }
 
     /**
      * Cancels an in-progress download cleanly and removes temporary .part files.
      */
     fun cancelDownload(videoId: String) {
+        val sId = validatedIdOrNull(videoId) ?: return
+        activeJobs.remove(sId)?.cancel()
         activeJobs.remove(videoId)?.cancel()
         val dir = downloadsDir
         if (dir != null) {
-            val sId = safeId(videoId)
-            File(dir, "$sId.part").delete()
-            File(dir, "$sId.jpg.part").delete()
+            SecurityValidators.resolveContainedChild(dir, "$sId.part")?.delete()
+            SecurityValidators.resolveContainedChild(dir, "$sId.jpg.part")?.delete()
         }
-        val hasAudio = getLocalAudioUri(videoId) != null
+        val hasAudio = getLocalAudioUri(sId) != null
         updateDownloadState(
-            videoId,
+            sId,
             if (hasAudio) DownloadStatus.Downloaded else DownloadStatus.NotDownloaded
         )
     }
@@ -363,30 +392,35 @@ object MeowsicDownloadManager {
      * Deletes a downloaded track and its cached artwork from disk and index.json.
      */
     fun deleteDownload(context: Context, videoId: String) {
+        val sId = validatedIdOrNull(videoId) ?: return
         val dir = ensureDir(context)
+        activeJobs.remove(sId)?.cancel()
         activeJobs.remove(videoId)?.cancel()
 
         scope.launch {
-            val sId = safeId(videoId)
-            File(dir, "$sId.part").delete()
-            File(dir, "$sId.audio").delete()
-            File(dir, "$sId.jpg.part").delete()
-            File(dir, "$sId.jpg").delete()
+            SecurityValidators.resolveContainedChild(dir, "$sId.part")?.delete()
+            SecurityValidators.resolveContainedChild(dir, "$sId.audio")?.delete()
+            SecurityValidators.resolveContainedChild(dir, "$sId.jpg.part")?.delete()
+            SecurityValidators.resolveContainedChild(dir, "$sId.jpg")?.delete()
 
             synchronized(indexLock) {
-                val existing = _downloadedSongs.value.firstOrNull { it.id == videoId }
+                val existing = _downloadedSongs.value.firstOrNull { it.id == sId }
                 if (existing != null) {
-                    runCatching { File(existing.localAudioPath).delete() }
+                    runCatching {
+                        SecurityValidators.resolveContainedFile(dir, File(existing.localAudioPath))?.delete()
+                    }
                     if (existing.localThumbPath.isNotBlank()) {
-                        runCatching { File(existing.localThumbPath).delete() }
+                        runCatching {
+                            SecurityValidators.resolveContainedFile(dir, File(existing.localThumbPath))?.delete()
+                        }
                     }
                 }
-                val updatedList = _downloadedSongs.value.filterNot { it.id == videoId }
+                val updatedList = _downloadedSongs.value.filterNot { it.id == sId }
                 writeIndexLocked(dir, updatedList)
                 _downloadedSongs.value = updatedList
             }
 
-            updateDownloadState(videoId, DownloadStatus.NotDownloaded)
+            updateDownloadState(sId, DownloadStatus.NotDownloaded)
         }
     }
 
@@ -394,17 +428,17 @@ object MeowsicDownloadManager {
      * Returns file:// Uri if downloads/${videoId}.audio exists and is > 16 KB (non-corrupt), else null.
      */
     fun getLocalAudioUri(videoId: String): Uri? {
-        if (videoId.isBlank()) return null
-        val indexed = _downloadedSongs.value.firstOrNull { it.id == videoId }
+        val sId = validatedIdOrNull(videoId) ?: return null
+        val dir = downloadsDir ?: return null
+        val indexed = _downloadedSongs.value.firstOrNull { it.id == sId }
         if (indexed != null) {
-            val file = File(indexed.localAudioPath)
-            if (file.exists() && file.length() > 16_384L) {
+            val file = SecurityValidators.resolveContainedFile(dir, File(indexed.localAudioPath))
+            if (file != null && file.exists() && file.length() > 16_384L) {
                 return Uri.fromFile(file)
             }
         }
-        val dir = downloadsDir ?: return null
-        val fallbackFile = File(dir, "${safeId(videoId)}.audio")
-        return if (fallbackFile.exists() && fallbackFile.length() > 16_384L) {
+        val fallbackFile = SecurityValidators.resolveContainedChild(dir, "$sId.audio")
+        return if (fallbackFile != null && fallbackFile.exists() && fallbackFile.length() > 16_384L) {
             Uri.fromFile(fallbackFile)
         } else null
     }
@@ -413,17 +447,17 @@ object MeowsicDownloadManager {
      * Returns local cached artwork Uri if available offline, else null.
      */
     fun getLocalArtworkUri(videoId: String): Uri? {
-        if (videoId.isBlank()) return null
-        val indexed = _downloadedSongs.value.firstOrNull { it.id == videoId }
+        val sId = validatedIdOrNull(videoId) ?: return null
+        val dir = downloadsDir ?: return null
+        val indexed = _downloadedSongs.value.firstOrNull { it.id == sId }
         if (indexed != null && indexed.localThumbPath.isNotBlank()) {
-            val file = File(indexed.localThumbPath)
-            if (file.exists() && file.length() > 0L) {
+            val file = SecurityValidators.resolveContainedFile(dir, File(indexed.localThumbPath))
+            if (file != null && file.exists() && file.length() > 0L) {
                 return Uri.fromFile(file)
             }
         }
-        val dir = downloadsDir ?: return null
-        val fallbackThumb = File(dir, "${safeId(videoId)}.jpg")
-        return if (fallbackThumb.exists() && fallbackThumb.length() > 0L) {
+        val fallbackThumb = SecurityValidators.resolveContainedChild(dir, "$sId.jpg")
+        return if (fallbackThumb != null && fallbackThumb.exists() && fallbackThumb.length() > 0L) {
             Uri.fromFile(fallbackThumb)
         } else null
     }
@@ -454,12 +488,21 @@ object MeowsicDownloadManager {
         destFile: File,
         onProgress: (Float) -> Unit
     ) = withContext(Dispatchers.IO) {
+        val parsed = url.toHttpUrlOrNull()
+        if (parsed == null || !parsed.isHttps) {
+            throw IllegalArgumentException("Only HTTPS download URLs are supported")
+        }
+
         val reqBuilder = Request.Builder()
-            .url(url)
+            .url(parsed)
             .header("User-Agent", NewPipeDownloader.DEFAULT_USER_AGENT)
 
         val authCookie = YouTubeAccountManager.accountState.value.cookie
-        if (authCookie.isNotBlank() && (url.contains("youtube.com") || url.contains("googlevideo.com"))) {
+        if (authCookie.isNotBlank() && SecurityValidators.isDomainOrSubdomainHttps(
+                parsed.toString(),
+                SecurityValidators.YOUTUBE_COOKIE_BASE_DOMAINS
+            )
+        ) {
             reqBuilder.header("Cookie", authCookie)
         }
 
@@ -502,8 +545,10 @@ object MeowsicDownloadManager {
     }
 
     private suspend fun downloadSmallFile(url: String, destFile: File) = withContext(Dispatchers.IO) {
+        val parsed = url.toHttpUrlOrNull()
+        if (parsed == null || !parsed.isHttps) return@withContext
         val request = Request.Builder()
-            .url(url)
+            .url(parsed)
             .header("User-Agent", NewPipeDownloader.DEFAULT_USER_AGENT)
             .build()
 

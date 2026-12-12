@@ -4,6 +4,7 @@ import android.content.Context
 import com.surya.meowsic.data.auth.YouTubeAccountManager
 import com.surya.meowsic.data.local.database.MeowsicDatabase
 import com.surya.meowsic.data.repository.LibraryRepository
+import com.surya.meowsic.data.security.SecurityValidators
 import com.surya.meowsic.domain.Song
 import com.surya.meowsic.presentation.search.SearchViewModel
 import kotlinx.coroutines.Dispatchers
@@ -39,9 +40,15 @@ object YouTubePlaylistImporter {
     private const val CLIENT_NAME = "WEB_REMIX"
     private const val CLIENT_VERSION = "1.20250101.01.00"
 
+    private val PLAYLIST_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,64}$")
+    private val RAW_PLAYLIST_ID_REGEX = Regex("^(?:PL|RD|OLAK|VL)[A-Za-z0-9_-]{6,64}$")
+
     private val httpClient = OkHttpClient.Builder()
+        .dns(SecurityValidators.ssrfSafeDns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val _progress = MutableStateFlow<YouTubeImportProgress>(YouTubeImportProgress.Idle)
@@ -53,14 +60,15 @@ object YouTubePlaylistImporter {
 
     fun extractPlaylistId(rawUrl: String): String? {
         val trimmed = rawUrl.trim()
-        val match = Regex("[?&]list=([A-Za-z0-9_-]+)").find(trimmed)
-        if (match != null) {
-            return match.groupValues[1]
-        }
-        if (trimmed.startsWith("PL") || trimmed.startsWith("RD") || trimmed.startsWith("OLAK") || trimmed.startsWith("VL")) {
+        if (RAW_PLAYLIST_ID_REGEX.matches(trimmed)) {
             return trimmed.removePrefix("VL")
         }
-        return null
+        val parsed = SecurityValidators.parseAllowedHttpsUrl(
+            trimmed,
+            SecurityValidators.YOUTUBE_PLAYLIST_ALLOWED_HOSTS
+        ) ?: return null
+        val listId = parsed.queryParameter("list")?.trim()?.removePrefix("VL").orEmpty()
+        return if (PLAYLIST_ID_REGEX.matches(listId)) listId else null
     }
 
     suspend fun importPlaylist(
@@ -147,9 +155,10 @@ object YouTubePlaylistImporter {
                 requestBuilder.header(k, v)
             }
 
-            val response = httpClient.newCall(requestBuilder.build()).execute()
-            if (!response.isSuccessful) return null
-            val body = response.body?.string().orEmpty()
+            val body = httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@use ""
+                SecurityValidators.readBoundedUtf8(response.body).orEmpty()
+            }
             if (body.isBlank()) return null
 
             val root = JSONObject(body)
@@ -209,7 +218,7 @@ object YouTubePlaylistImporter {
             }
 
             httpClient.newCall(requestBuilder.build()).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
+                if (resp.isSuccessful) SecurityValidators.readBoundedUtf8(resp.body) else null
             }
         }.getOrNull()
     }
