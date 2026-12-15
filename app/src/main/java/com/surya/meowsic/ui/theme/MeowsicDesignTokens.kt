@@ -79,7 +79,9 @@ object MeowsicNavTokens {
     val AppleRed = Color(0xFFFA243C)
     val NavSelectedFill = Color.White.copy(alpha = 0.12f)
     val NavSelectedBorder = Color.White.copy(alpha = 0.18f)
-    val NavIdle = Color.White.copy(alpha = 0.65f)
+    val NavIdleIcon = Color.White.copy(alpha = 0.94f)
+    val NavIdleLabel = Color.White.copy(alpha = 0.88f)
+    val NavIdle = NavIdleIcon
     val GlassTint = Color(0xFF1C1C1E).copy(alpha = 0.72f)
     val GlassBorder = Color.White.copy(alpha = 0.20f)
     val TextPrimary = Color.White
@@ -89,7 +91,9 @@ object MeowsicNavTokens {
     // Matching neutral frosted glass tokens for Light mode
     val LightNavSelectedFill = Color.Black.copy(alpha = 0.08f)
     val LightNavSelectedBorder = Color.Black.copy(alpha = 0.10f)
-    val LightNavIdle = Color.Black.copy(alpha = 0.55f)
+    val LightNavIdleIcon = Color.Black.copy(alpha = 0.72f)
+    val LightNavIdleLabel = Color.Black.copy(alpha = 0.72f)
+    val LightNavIdle = LightNavIdleIcon
     val LightGlassTint = Color(0xFFF2F2F7).copy(alpha = 0.82f)
     val LightGlassBorder = Color.Black.copy(alpha = 0.10f)
     val LightTextPrimary = Color(0xFF16161A)

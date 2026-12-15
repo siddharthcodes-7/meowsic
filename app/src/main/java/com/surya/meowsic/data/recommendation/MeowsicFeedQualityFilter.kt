@@ -1,6 +1,10 @@
 package com.surya.meowsic.data.recommendation
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -8,6 +12,7 @@ import java.io.File
 object MeowsicFeedQualityFilter {
     private const val BLOCKLIST_FILE = "meowsic_feed_blocklist.json"
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val blockedSongIds = mutableSetOf<String>()
     private val blockedArtists = mutableSetOf<String>()
@@ -51,7 +56,9 @@ object MeowsicFeedQualityFilter {
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
-        loadFromDisk()
+        scope.launch {
+            loadFromDisk()
+        }
     }
 
     fun isAllowedShelf(shelfTitle: String): Boolean {
@@ -130,7 +137,9 @@ object MeowsicFeedQualityFilter {
                 blockedArtists.add(primaryArtist)
             }
         }
-        saveToDisk()
+        scope.launch {
+            saveToDisk()
+        }
     }
 
     internal fun clearInMemoryForTest() {

@@ -18,24 +18,24 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
-import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
+import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
- * High-performance audio stream extractor and URL resolver using a verified multi-tier pipeline:
- * 1. InnerTube ANDROID_VR (with cached visitorData)
- * 2. InnerTube IOS fallback
- * 3. Clean anonymous NewPipe Extractor (Opus -> AAC-LC -> progressive MP4 itag 18)
- * 4. InnerTube ANDROID direct progressive/adaptive fallback
+ * Verified multi-client YouTube audio stream resolver:
+ * 1. InnerTube ANDROID_VR (1.60.19, strictly anonymous / zero Cookie header)
+ * 2. Anonymous NewPipeExtractor (StreamExtractor.fetchPage() with JS n-param & cipher decryption)
+ * 3. InnerTube IOS (19.45.4, strictly anonymous / zero Cookie header)
  *
- * Every candidate URL is strictly verified via an unbounded HTTP GET probe (no Range=0-0 false
- * positives, checking HTTP 200/206 and non-HTML Content-Type) with the exact client User-Agent,
- * and tracks per-URL User-Agent + MIME type for ExoPlayer.
+ * Every candidate URL MUST pass an HTTP `Range: bytes=0-1023` probe returning HTTP 200 or 206
+ * using the exact extraction client's User-Agent before being returned to ExoPlayer.
  */
 @OptIn(UnstableApi::class)
 object YouTubeStreamResolver {
@@ -49,23 +49,21 @@ object YouTubeStreamResolver {
     private const val VISITOR_ID_ENDPOINT =
         "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false"
 
-    const val UA_ANDROID_VR =
-        "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    const val DEFAULT_VR_USER_AGENT =
+        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    const val UA_ANDROID_VR = DEFAULT_VR_USER_AGENT
     const val UA_IOS =
-        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+        "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
     const val UA_ANDROID =
         "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
     const val UA_DEFAULT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private const val ANDROID_VR_CLIENT_NAME_HEADER = "28"
-    private const val ANDROID_VR_CLIENT_VERSION = "1.61.48"
+    private const val ANDROID_VR_CLIENT_VERSION = "1.60.19"
 
     private const val IOS_CLIENT_NAME_HEADER = "5"
-    private const val IOS_CLIENT_VERSION = "20.10.4"
-
-    private const val ANDROID_CLIENT_NAME_HEADER = "3"
-    private const val ANDROID_CLIENT_VERSION = "20.10.38"
+    private const val IOS_CLIENT_VERSION = "19.45.4"
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -78,6 +76,7 @@ object YouTubeStreamResolver {
     }
 
     private data class CachedStream(
+        val videoId: String,
         val url: String,
         val userAgent: String,
         val mimeType: String,
@@ -105,10 +104,11 @@ object YouTubeStreamResolver {
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
     private val urlUserAgentMap = ConcurrentHashMap<String, String>()
     private val urlMimeTypeMap = ConcurrentHashMap<String, String>()
+    private val urlVideoIdMap = ConcurrentHashMap<String, String>()
     private val videoLocks = ConcurrentHashMap<String, Mutex>()
 
     @Volatile
-    var lastResolvedUserAgent: String = UA_ANDROID_VR
+    var lastResolvedUserAgent: String = DEFAULT_VR_USER_AGENT
         private set
 
     @Volatile
@@ -120,19 +120,42 @@ object YouTubeStreamResolver {
     @Volatile
     private var initialized = false
 
+    private val newPipeAndroidUa: String by lazy {
+        runCatching { YoutubeParsingHelper.getAndroidUserAgent(Localization("en", "US")) }
+            .getOrDefault(UA_ANDROID)
+    }
+
+    private val newPipeIosUa: String by lazy {
+        runCatching { YoutubeParsingHelper.getIosUserAgent(Localization("en", "US")) }
+            .getOrDefault(UA_IOS)
+    }
+
+    private val newPipeVisionOsUa: String by lazy {
+        runCatching { YoutubeParsingHelper.getVisionOsUserAgent(Localization("en", "US")) }
+            .getOrDefault(UA_IOS)
+    }
+
     fun getUserAgentForUrl(url: String?): String {
         if (url.isNullOrBlank()) return lastResolvedUserAgent
         urlUserAgentMap[url]?.let { return it }
-        if (url.contains("c=IOS", ignoreCase = true)) return UA_IOS
-        if (url.contains("c=ANDROID_VR", ignoreCase = true)) return UA_ANDROID_VR
-        if (url.contains("c=ANDROID", ignoreCase = true)) return UA_ANDROID
-        if (url.contains("c=WEB", ignoreCase = true)) return UA_DEFAULT
+        if (url.contains("c=ANDROID_VR", ignoreCase = true)) return DEFAULT_VR_USER_AGENT
+        if (YoutubeParsingHelper.isVisionOsStreamingUrl(url)) return newPipeVisionOsUa
+        if (YoutubeParsingHelper.isIosStreamingUrl(url) || url.contains("c=IOS", ignoreCase = true)) return newPipeIosUa
+        if (YoutubeParsingHelper.isAndroidStreamingUrl(url) || url.contains("c=ANDROID", ignoreCase = true)) return newPipeAndroidUa
+        if (YoutubeParsingHelper.isWebStreamingUrl(url) || url.contains("c=WEB", ignoreCase = true)) {
+            return NewPipeDownloader.DEFAULT_USER_AGENT
+        }
         return lastResolvedUserAgent
     }
 
     fun getMimeTypeForUrl(url: String?): String? {
         if (url.isNullOrBlank()) return null
         return urlMimeTypeMap[url]
+    }
+
+    fun getVideoIdForUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return urlVideoIdMap[url]
     }
 
     /**
@@ -231,8 +254,7 @@ object YouTubeStreamResolver {
     )
 
     /**
-     * Resolves the best verified playable stream URL for a given YouTube video ID or URL,
-     * optionally honoring a target [MeowsicDownloadQuality] format preference.
+     * Resolves the best verified HTTP 200/206 playable stream URL for [videoIdOrUrl].
      */
     suspend fun resolveAudioStream(
         videoIdOrUrl: String,
@@ -252,6 +274,7 @@ object YouTubeStreamResolver {
                     urlUserAgentMap[cached.url] = cached.userAgent
                     lastResolvedUserAgent = cached.userAgent
                     urlMimeTypeMap[cached.url] = cached.mimeType
+                    urlVideoIdMap[cached.url] = cached.videoId
                     Log.d(TAG, "Using valid cached audio URL for: $cleanVideoId (quality=${downloadQuality?.name})")
                     return@withContext cached.url
                 } else {
@@ -273,6 +296,7 @@ object YouTubeStreamResolver {
                     urlUserAgentMap[warmed.url] = warmed.userAgent
                     lastResolvedUserAgent = warmed.userAgent
                     urlMimeTypeMap[warmed.url] = warmed.mimeType
+                    urlVideoIdMap[warmed.url] = warmed.videoId
                     Log.d(TAG, "Using valid cached audio URL after lock for: $cleanVideoId")
                     return@withLock warmed.url
                 }
@@ -281,14 +305,12 @@ object YouTubeStreamResolver {
             }
 
             if (!forceFallback) {
-                // Tier 1: InnerTube ANDROID_VR (with visitorData)
-                resolveViaAndroidVr(cleanVideoId, cacheKey, downloadQuality)?.let { return@withLock it }
-
-                // Tier 2: InnerTube IOS
-                resolveViaIos(cleanVideoId, cacheKey, downloadQuality)?.let { return@withLock it }
+                // Tier 1: InnerTube ANDROID_VR (strictly anonymous - no Cookie header)
+                resolveViaAndroidVr(cleanVideoId, cacheKey, downloadQuality)
+                    ?.let { return@withLock it }
             }
 
-            // Tier 3: Clean anonymous NewPipeExtractor (when forceFallback=true, prefer M4A/MP4 over WebM/Opus)
+            // Tier 2: Clean anonymous NewPipeExtractor (real JS n-param & cipher decryption)
             resolveViaNewPipe(
                 canonicalUrl = canonicalUrl,
                 cacheKey = cacheKey,
@@ -297,58 +319,55 @@ object YouTubeStreamResolver {
                 downloadQuality = downloadQuality
             )?.let { return@withLock it }
 
-            // Tier 4: InnerTube ANDROID fallback (supports un-throttled progressive MP4 itag 18)
-            resolveViaAndroid(
+            // Tier 3: InnerTube IOS (strictly anonymous - no Cookie header)
+            resolveViaIos(
                 cleanVideoId = cleanVideoId,
                 cacheKey = cacheKey,
                 preferM4aFirst = forceFallback,
                 downloadQuality = downloadQuality
-            )?.let {
-                return@withLock it
-            }
+            )?.let { return@withLock it }
 
-            Log.e(TAG, "All extraction tiers failed verification for videoId=$cleanVideoId")
+            Log.e(TAG, "All extraction tiers failed HTTP 200/206 probe verification for videoId=$cleanVideoId")
             null
         }
     }
 
     /**
-     * Strictly verifies that [url] is playable via an unbounded HTTP GET (matching ExoPlayer's
-     * open request) and returns HTTP 200/206 with a media Content-Type (not HTML/text error page).
+     * Strict HTTP 200/206 range probe (`Range: bytes=0-1023`, `Accept` + matching `User-Agent`).
+     * Never accepts 403 or HTML error responses.
      */
-    private fun verifyStreamPlayable(url: String, userAgent: String): Boolean {
-        return runCatching {
-            val req = Request.Builder()
+    private fun probeStreamUrl(url: String, userAgent: String): Boolean {
+        return try {
+            val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", userAgent)
+                .header("Range", "bytes=0-1023")
+                .header("Accept", "*/*")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val contentType = resp.header("Content-Type").orEmpty()
-                val isHttpOk = resp.code == 200 || resp.code == 206
-                val isMediaContent = !contentType.startsWith("text/", ignoreCase = true) &&
+            httpClient.newCall(request).execute().use { response ->
+                val contentType = response.header("Content-Type").orEmpty()
+                val isHttpOk = response.code == 200 || response.code == 206
+                val isMedia = !contentType.startsWith("text/", ignoreCase = true) &&
                     !contentType.contains("html", ignoreCase = true)
-                var hasBytes = false
-                if (isHttpOk && isMediaContent) {
-                    val buf = ByteArray(4096)
-                    val read = resp.body?.byteStream()?.read(buf) ?: -1
-                    hasBytes = read > 0
-                }
-                val ok = isHttpOk && isMediaContent && hasBytes
-                if (ok) {
-                    Log.d(
-                        TAG,
-                        "Probe PASSED HTTP ${resp.code} ct=$contentType for UA=${userAgent.substringBefore(" ")}"
-                    )
-                } else {
+                val ok = isHttpOk && isMedia
+                if (!ok) {
                     Log.w(
                         TAG,
-                        "Probe FAILED HTTP ${resp.code} ct=$contentType hasBytes=$hasBytes for UA=${userAgent.substringBefore(" ")}"
+                        "Probe rejected HTTP ${response.code} ct=$contentType for UA=${userAgent.substringBefore(" ")}"
+                    )
+                } else {
+                    Log.d(
+                        TAG,
+                        "Probe PASSED HTTP ${response.code} ct=$contentType for UA=${userAgent.substringBefore(" ")}"
                     )
                 }
                 ok
             }
-        }.getOrDefault(false)
+        } catch (e: Exception) {
+            Log.w(TAG, "Probe exception: ${e.message}")
+            false
+        }
     }
 
     private fun getVisitorData(): String {
@@ -378,7 +397,7 @@ object YouTubeStreamResolver {
             val req = Request.Builder()
                 .url(VISITOR_ID_ENDPOINT)
                 .header("Content-Type", "application/json")
-                .header("User-Agent", UA_ANDROID_VR)
+                .header("User-Agent", DEFAULT_VR_USER_AGENT)
                 .header("X-YouTube-Client-Name", ANDROID_VR_CLIENT_NAME_HEADER)
                 .header("X-YouTube-Client-Version", ANDROID_VR_CLIENT_VERSION)
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -402,7 +421,7 @@ object YouTubeStreamResolver {
     private fun resolveViaAndroidVr(
         cleanVideoId: String,
         cacheKey: String,
-        downloadQuality: MeowsicDownloadQuality? = null
+        downloadQuality: MeowsicDownloadQuality?
     ): String? {
         val visitorData = getVisitorData()
         val bodyJson = JSONObject().apply {
@@ -433,11 +452,12 @@ object YouTubeStreamResolver {
             )
         }
 
-        return executeInnerTubePlayerRequest(
+        // Strictly anonymous (zero Cookie header) so web cookies cannot trigger 403 on ANDROID_VR streams
+        return executeAnonymousInnerTubeRequest(
             tierName = "ANDROID_VR",
             cleanVideoId = cleanVideoId,
             cacheKey = cacheKey,
-            userAgent = UA_ANDROID_VR,
+            userAgent = DEFAULT_VR_USER_AGENT,
             clientNameHeader = ANDROID_VR_CLIENT_NAME_HEADER,
             clientVersionHeader = ANDROID_VR_CLIENT_VERSION,
             visitorDataHeader = visitorData,
@@ -450,7 +470,8 @@ object YouTubeStreamResolver {
     private fun resolveViaIos(
         cleanVideoId: String,
         cacheKey: String,
-        downloadQuality: MeowsicDownloadQuality? = null
+        preferM4aFirst: Boolean,
+        downloadQuality: MeowsicDownloadQuality?
     ): String? {
         val bodyJson = JSONObject().apply {
             put("videoId", cleanVideoId)
@@ -467,7 +488,7 @@ object YouTubeStreamResolver {
                             put("deviceMake", "Apple")
                             put("deviceModel", "iPhone16,2")
                             put("osName", "iPhone")
-                            put("osVersion", "18.3.2.22D82")
+                            put("osVersion", "18.1.0.22B83")
                             put("hl", "en")
                             put("gl", "IN")
                         }
@@ -476,7 +497,8 @@ object YouTubeStreamResolver {
             )
         }
 
-        return executeInnerTubePlayerRequest(
+        // Strictly anonymous (zero Cookie header)
+        return executeAnonymousInnerTubeRequest(
             tierName = "IOS",
             cleanVideoId = cleanVideoId,
             cacheKey = cacheKey,
@@ -485,55 +507,12 @@ object YouTubeStreamResolver {
             clientVersionHeader = IOS_CLIENT_VERSION,
             visitorDataHeader = "",
             bodyJson = bodyJson,
-            preferM4aFirst = false,
-            downloadQuality = downloadQuality
-        )
-    }
-
-    private fun resolveViaAndroid(
-        cleanVideoId: String,
-        cacheKey: String,
-        preferM4aFirst: Boolean,
-        downloadQuality: MeowsicDownloadQuality? = null
-    ): String? {
-        val bodyJson = JSONObject().apply {
-            put("videoId", cleanVideoId)
-            put("contentCheckOk", true)
-            put("racyCheckOk", true)
-            put(
-                "context",
-                JSONObject().apply {
-                    put(
-                        "client",
-                        JSONObject().apply {
-                            put("clientName", "ANDROID")
-                            put("clientVersion", ANDROID_CLIENT_VERSION)
-                            put("osName", "Android")
-                            put("osVersion", "14")
-                            put("androidSdkVersion", 34)
-                            put("hl", "en")
-                            put("gl", "IN")
-                        }
-                    )
-                }
-            )
-        }
-
-        return executeInnerTubePlayerRequest(
-            tierName = "ANDROID",
-            cleanVideoId = cleanVideoId,
-            cacheKey = cacheKey,
-            userAgent = UA_ANDROID,
-            clientNameHeader = ANDROID_CLIENT_NAME_HEADER,
-            clientVersionHeader = ANDROID_CLIENT_VERSION,
-            visitorDataHeader = "",
-            bodyJson = bodyJson,
             preferM4aFirst = preferM4aFirst,
             downloadQuality = downloadQuality
         )
     }
 
-    private fun executeInnerTubePlayerRequest(
+    private fun executeAnonymousInnerTubeRequest(
         tierName: String,
         cleanVideoId: String,
         cacheKey: String,
@@ -543,7 +522,7 @@ object YouTubeStreamResolver {
         visitorDataHeader: String,
         bodyJson: JSONObject,
         preferM4aFirst: Boolean,
-        downloadQuality: MeowsicDownloadQuality? = null
+        downloadQuality: MeowsicDownloadQuality?
     ): String? {
         return try {
             val reqBuilder = Request.Builder()
@@ -555,6 +534,7 @@ object YouTubeStreamResolver {
             if (visitorDataHeader.isNotBlank()) {
                 reqBuilder.header("X-Goog-Visitor-Id", visitorDataHeader)
             }
+
             val request = reqBuilder
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -594,12 +574,13 @@ object YouTubeStreamResolver {
                 )
 
                 for (candidate in candidates) {
-                    if (verifyStreamPlayable(candidate.url, userAgent)) {
+                    if (probeStreamUrl(candidate.url, userAgent)) {
                         Log.d(
                             TAG,
                             "Tier=$tierName succeeded for $cleanVideoId: itag=${candidate.itag}, mimeType=${candidate.mimeType}, bitrate=${candidate.bitrate}"
                         )
                         recordResolvedStream(
+                            cleanVideoId = cleanVideoId,
                             cacheKey = cacheKey,
                             url = candidate.url,
                             userAgent = userAgent,
@@ -609,7 +590,7 @@ object YouTubeStreamResolver {
                     }
                 }
 
-                Log.w(TAG, "Tier=$tierName had ${candidates.size} candidates but none passed unbounded probe for $cleanVideoId")
+                Log.w(TAG, "Tier=$tierName had ${candidates.size} candidates but none passed HTTP 200/206 probe for $cleanVideoId")
                 null
             }
         } catch (e: Exception) {
@@ -624,7 +605,7 @@ object YouTubeStreamResolver {
         preferM4aFirst: Boolean,
         downloadQuality: MeowsicDownloadQuality? = null
     ): List<FormatCandidate> {
-        val allowLowOpus48k = downloadQuality == MeowsicDownloadQuality.LOW_66
+        val allowLowOpusOrAnyStream = downloadQuality == null || downloadQuality == MeowsicDownloadQuality.LOW_66
         val adaptiveAudio = mutableListOf<FormatCandidate>()
         if (adaptiveFormats != null) {
             for (i in 0 until adaptiveFormats.length()) {
@@ -635,7 +616,8 @@ object YouTubeStreamResolver {
 
                 val itag = obj.optInt("itag", -1)
                 val bitrate = obj.optInt("bitrate", obj.optInt("averageBitrate", 0))
-                if (isHeAacOrLowSampleRate(mimeType, itag, bitrate, allowLowOpus48k)) continue
+                if (isHeAacOrLowSampleRate(mimeType, itag, bitrate, allowLowOpusOrAnyStream)) continue
+                if (downloadQuality == null && bitrate <= 0) continue
 
                 val mediaMime = when {
                     mimeType.contains("webm", ignoreCase = true) || mimeType.contains("opus", ignoreCase = true) ->
@@ -656,12 +638,20 @@ object YouTubeStreamResolver {
         }
 
         val opusRanked = adaptiveAudio
-            .filter { it.itag == 251 || it.mimeType.contains("opus", ignoreCase = true) }
-            .sortedByDescending { it.bitrate }
+            .filter { it.itag == 251 || it.itag == 250 || it.itag == 249 || it.mimeType.contains("opus", ignoreCase = true) }
+            .sortedWith(
+                compareByDescending<FormatCandidate> { it.itag == 251 }
+                    .thenByDescending { it.itag == 250 }
+                    .thenByDescending { it.itag == 249 }
+                    .thenByDescending { it.bitrate }
+            )
 
         val aacRanked = adaptiveAudio
             .filter { it.itag == 140 || it.mimeType.contains("mp4a.40.2", ignoreCase = true) }
-            .sortedByDescending { it.bitrate }
+            .sortedWith(
+                compareByDescending<FormatCandidate> { it.itag == 140 }
+                    .thenByDescending { it.bitrate }
+            )
 
         val otherAudioRanked = adaptiveAudio
             .filter { it !in opusRanked && it !in aacRanked }
@@ -738,18 +728,26 @@ object YouTubeStreamResolver {
                 addAll(progressiveRanked)
             }.distinctBy { it.url }
         }
+
+        if (preferM4aFirst) {
+            return buildList {
+                addAll(aacRanked)
+                addAll(progressiveRanked)
+                addAll(opusRanked)
+                addAll(otherAudioRanked)
+            }.distinctBy { it.url }
+        }
+
+        // Standard online playback order: 251 -> 140 -> 250 -> 249 -> remaining audio/* -> progressive
         return buildList {
-            if (preferM4aFirst) {
-                addAll(aacRanked)
-                addAll(progressiveRanked)
-                addAll(opusRanked)
-                addAll(otherAudioRanked)
-            } else {
-                addAll(opusRanked)
-                addAll(aacRanked)
-                addAll(otherAudioRanked)
-                addAll(progressiveRanked)
-            }
+            addAll(adaptiveAudio.filter { it.itag == 251 }.sortedByDescending { it.bitrate })
+            addAll(adaptiveAudio.filter { it.itag == 140 }.sortedByDescending { it.bitrate })
+            addAll(adaptiveAudio.filter { it.itag == 250 }.sortedByDescending { it.bitrate })
+            addAll(adaptiveAudio.filter { it.itag == 249 }.sortedByDescending { it.bitrate })
+            addAll(opusRanked)
+            addAll(aacRanked)
+            addAll(otherAudioRanked)
+            addAll(progressiveRanked)
         }.distinctBy { it.url }
     }
 
@@ -758,22 +756,34 @@ object YouTubeStreamResolver {
         cacheKey: String,
         cleanVideoId: String,
         preferM4aFirst: Boolean,
-        downloadQuality: MeowsicDownloadQuality? = null
+        downloadQuality: MeowsicDownloadQuality?
     ): String? {
         return try {
-            Log.d(TAG, "Tier=NewPipe extracting audio stream for: $canonicalUrl (preferM4a=$preferM4aFirst, quality=${downloadQuality?.name})")
-            val service = NewPipe.getServiceByUrl(canonicalUrl)
-            val streamInfo = StreamInfo.getInfo(service, canonicalUrl)
+            Log.d(
+                TAG,
+                "Tier=NewPipe extracting audio stream for: $canonicalUrl (preferM4a=$preferM4aFirst, quality=${downloadQuality?.name})"
+            )
+            val extractor = ServiceList.YouTube.getStreamExtractor(canonicalUrl)
+            extractor.fetchPage()
 
-            val playableAudio = streamInfo.audioStreams.orEmpty().filter { !it.content.isNullOrBlank() }
-            val allowLowOpus48k = downloadQuality == MeowsicDownloadQuality.LOW_66
+            val playableAudio = runCatching { extractor.audioStreams }.getOrDefault(emptyList())
+                .orEmpty()
+                .filter { !it.content.isNullOrBlank() }
+            val allowLowOpusOrAnyStream = downloadQuality == null || downloadQuality == MeowsicDownloadQuality.LOW_66
 
             val opusAudio = playableAudio
                 .filter { s ->
-                    (s.itag == 251 || s.codec?.contains("opus", ignoreCase = true) == true || s.format?.suffix.equals("webm", ignoreCase = true)) &&
-                        !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate, allowLowOpus48k)
+                    (s.itag == 251 || s.itag == 250 || s.itag == 249 ||
+                        s.codec?.contains("opus", ignoreCase = true) == true ||
+                        s.format?.suffix.equals("webm", ignoreCase = true)) &&
+                        !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate, allowLowOpusOrAnyStream)
                 }
-                .sortedByDescending { it.averageBitrate }
+                .sortedWith(
+                    compareByDescending<AudioStream> { it.itag == 251 }
+                        .thenByDescending { it.itag == 250 }
+                        .thenByDescending { it.itag == 249 }
+                        .thenByDescending { it.averageBitrate }
+                )
                 .map { s ->
                     FormatCandidate(
                         itag = s.itag,
@@ -787,9 +797,12 @@ object YouTubeStreamResolver {
             val aacAudio = playableAudio
                 .filter { s ->
                     (s.itag == 140 || s.codec?.contains("mp4a.40.2", ignoreCase = true) == true || s.format?.suffix.equals("m4a", ignoreCase = true)) &&
-                        !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate, allowLowOpus48k)
+                        !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate, allowLowOpusOrAnyStream)
                 }
-                .sortedByDescending { it.averageBitrate }
+                .sortedWith(
+                    compareByDescending<AudioStream> { it.itag == 140 }
+                        .thenByDescending { it.averageBitrate }
+                )
                 .map { s ->
                     FormatCandidate(
                         itag = s.itag,
@@ -802,7 +815,7 @@ object YouTubeStreamResolver {
 
             val otherAudio = playableAudio
                 .filter { s ->
-                    !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate, allowLowOpus48k) &&
+                    !isHeAacOrLowSampleRate(s.codec, s.itag, s.averageBitrate, allowLowOpusOrAnyStream) &&
                         opusAudio.none { it.url == s.content } &&
                         aacAudio.none { it.url == s.content }
                 }
@@ -822,7 +835,9 @@ object YouTubeStreamResolver {
                     )
                 }
 
-            val progressiveVideo = streamInfo.videoStreams.orEmpty()
+            @Suppress("DEPRECATION")
+            val progressiveVideo = runCatching { extractor.videoStreams }.getOrDefault(emptyList())
+                .orEmpty()
                 .filter { !it.content.isNullOrBlank() && !it.isVideoOnly }
                 .sortedWith(
                     compareByDescending<VideoStream> { it.itag == 18 }
@@ -855,20 +870,35 @@ object YouTubeStreamResolver {
                 downloadQuality = downloadQuality
             )
 
-            val candidateUserAgents = listOf(
-                UA_DEFAULT,
-                NewPipeDownloader.DEFAULT_USER_AGENT,
-                UA_ANDROID
-            )
-
             for (candidate in orderedCandidates) {
+                val hintedUa = when {
+                    candidate.url.contains("c=ANDROID_VR", ignoreCase = true) -> DEFAULT_VR_USER_AGENT
+                    YoutubeParsingHelper.isVisionOsStreamingUrl(candidate.url) -> newPipeVisionOsUa
+                    YoutubeParsingHelper.isIosStreamingUrl(candidate.url) ||
+                        candidate.url.contains("c=IOS", ignoreCase = true) -> newPipeIosUa
+                    YoutubeParsingHelper.isAndroidStreamingUrl(candidate.url) ||
+                        candidate.url.contains("c=ANDROID", ignoreCase = true) -> newPipeAndroidUa
+                    else -> NewPipeDownloader.DEFAULT_USER_AGENT
+                }
+                val candidateUserAgents = listOf(
+                    hintedUa,
+                    NewPipeDownloader.DEFAULT_USER_AGENT,
+                    newPipeIosUa,
+                    newPipeAndroidUa,
+                    newPipeVisionOsUa,
+                    UA_DEFAULT,
+                    UA_IOS,
+                    UA_ANDROID
+                ).distinct()
+
                 for (ua in candidateUserAgents) {
-                    if (verifyStreamPlayable(candidate.url, ua)) {
+                    if (probeStreamUrl(candidate.url, ua)) {
                         Log.d(
                             TAG,
                             "Tier=NewPipe succeeded for $cleanVideoId: itag=${candidate.itag}, mimeType=${candidate.mimeType}, bitrate=${candidate.bitrate}"
                         )
                         recordResolvedStream(
+                            cleanVideoId = cleanVideoId,
                             cacheKey = cacheKey,
                             url = candidate.url,
                             userAgent = ua,
@@ -879,7 +909,7 @@ object YouTubeStreamResolver {
                 }
             }
 
-            Log.w(TAG, "Tier=NewPipe had ${orderedCandidates.size} streams but none passed unbounded probe for $cleanVideoId")
+            Log.w(TAG, "Tier=NewPipe had ${orderedCandidates.size} streams but none passed HTTP 200/206 probe for $cleanVideoId")
             null
         } catch (e: Exception) {
             Log.e(TAG, "Tier=NewPipe extraction failed for $cleanVideoId: ${e.message}", e)
@@ -888,6 +918,7 @@ object YouTubeStreamResolver {
     }
 
     private fun recordResolvedStream(
+        cleanVideoId: String,
         cacheKey: String,
         url: String,
         userAgent: String,
@@ -896,12 +927,20 @@ object YouTubeStreamResolver {
         urlUserAgentMap[url] = userAgent
         lastResolvedUserAgent = userAgent
         urlMimeTypeMap[url] = mimeType
-        cacheResolvedUrl(cacheKey, url, userAgent, mimeType)
+        urlVideoIdMap[url] = cleanVideoId
+        cacheResolvedUrl(cleanVideoId, cacheKey, url, userAgent, mimeType)
     }
 
-    private fun cacheResolvedUrl(cacheKey: String, url: String, userAgent: String, mimeType: String) {
+    private fun cacheResolvedUrl(
+        cleanVideoId: String,
+        cacheKey: String,
+        url: String,
+        userAgent: String,
+        mimeType: String
+    ) {
         val expiresAtMs = parseExpirationTimestamp(url)
         streamCache[cacheKey] = CachedStream(
+            videoId = cleanVideoId,
             url = url,
             userAgent = userAgent,
             mimeType = mimeType,
@@ -915,15 +954,14 @@ object YouTubeStreamResolver {
         codecOrMime: String?,
         itag: Int,
         bitrateValue: Int,
-        allowLowOpus48k: Boolean = false
+        allowLowBitrate: Boolean = false
     ): Boolean {
         val normalized = codecOrMime?.lowercase().orEmpty()
         // Strictly reject HE-AAC / itag 139 regardless of quality setting.
         if (itag == 139 || normalized.contains("mp4a.40.5") || normalized.contains("mp4a.40.29")) {
             return true
         }
-        // Opus itag 249 runs at 48 kHz and is safe when Low - 66kbps download quality is selected.
-        if (allowLowOpus48k && itag == 249) {
+        if (allowLowBitrate) {
             return false
         }
         // NewPipe averageBitrate is in kbps (e.g. 48, 128), while InnerTube bitrate is in bps (e.g. 48000, 128000).
@@ -955,14 +993,21 @@ object YouTubeStreamResolver {
      * Evicts a URL from the cache, e.g. when ExoPlayer reports a playback failure.
      */
     fun invalidate(videoIdOrUrl: String) {
-        val canonicalUrl = toCanonicalUrl(videoIdOrUrl)
+        val cleanId = extractCleanVideoId(videoIdOrUrl)
+        val canonicalUrl = toCanonicalUrl(cleanId.ifBlank { videoIdOrUrl })
         val matchingKeys = streamCache.keys.filter { it == canonicalUrl || it.startsWith("$canonicalUrl|dl=") }
         for (key in matchingKeys) {
             val removed = streamCache.remove(key)
             removed?.url?.let { oldUrl ->
                 urlUserAgentMap.remove(oldUrl)
                 urlMimeTypeMap.remove(oldUrl)
+                urlVideoIdMap.remove(oldUrl)
             }
+        }
+        if (videoIdOrUrl.startsWith("http", ignoreCase = true)) {
+            urlUserAgentMap.remove(videoIdOrUrl)
+            urlMimeTypeMap.remove(videoIdOrUrl)
+            urlVideoIdMap.remove(videoIdOrUrl)
         }
         Log.d(TAG, "Invalidated cache for: $canonicalUrl")
     }
@@ -973,6 +1018,7 @@ object YouTubeStreamResolver {
         streamCache.clear()
         urlUserAgentMap.clear()
         urlMimeTypeMap.clear()
+        urlVideoIdMap.clear()
         Log.d(TAG, "Stream cache cleared completely")
     }
 }

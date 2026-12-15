@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -109,6 +110,7 @@ fun HomeScreen(
     libraryViewModel: LibraryViewModel = viewModel(),
     homeViewModel: HomeViewModel = viewModel(),
     homeChrome: MeowsicHomeChromeBridge? = null,
+    listState: LazyListState = rememberLazyListState(),
     onNavigateToSearch: () -> Unit = {},
     onNavigateToLibrary: () -> Unit = {}
 ) {
@@ -118,7 +120,6 @@ fun HomeScreen(
     val isRefreshing by homeViewModel.isRefreshing.collectAsState()
     val isLoadingMore by homeViewModel.isLoadingMoreState.collectAsState()
     val pullRefreshState = rememberPullToRefreshState()
-    val listState = rememberLazyListState()
 
     LaunchedEffect(listState, personalizedSections.size) {
         snapshotFlow {
@@ -281,7 +282,20 @@ fun HomeScreen(
                             }
                         }
                     } else if (personalizedSections.isNotEmpty()) {
-                        items(personalizedSections, key = { it.key }) { section ->
+                        items(
+                            items = personalizedSections,
+                            key = { it.key },
+                            contentType = { section ->
+                                when (section) {
+                                    is MeowsicHomeSection.QuickStartPager -> "quick_start_pager"
+                                    is MeowsicHomeSection.TrendingTracks -> "trending"
+                                    is MeowsicHomeSection.CompactRecents -> "compact_recents"
+                                    is MeowsicHomeSection.MoreLikeArtist -> "more_like_artist"
+                                    is MeowsicHomeSection.StandardCarousel -> "carousel"
+                                    is MeowsicHomeSection.CircularArtists -> "circular_artists"
+                                }
+                            }
+                        ) { section ->
                             MeowsicHomeSectionRenderer(
                                 section = section,
                                 onShowAllRecents = onNavigateToLibrary,

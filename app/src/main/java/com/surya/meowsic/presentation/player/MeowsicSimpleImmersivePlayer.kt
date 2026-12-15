@@ -51,7 +51,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -91,6 +90,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +103,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.surya.meowsic.R
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.domain.Song
@@ -115,6 +116,7 @@ import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
 import com.surya.meowsic.ui.glass.formatDurationMs
 import com.surya.meowsic.ui.theme.Glass
 import com.surya.meowsic.ui.theme.LiquidGlassTokens
+import com.surya.meowsic.ui.theme.MeowsicNavTokens
 import com.surya.meowsic.ui.theme.liquidGlassIconButton
 import com.surya.meowsic.ui.theme.liquidGlassPill
 import com.surya.meowsic.ui.theme.rim
@@ -997,6 +999,7 @@ private fun SimpleBottomDock(
                     backdrop = playerBackdrop,
                     enabled = liquidGlassEnabled,
                     isDark = true,
+                    transparentWhenDisabled = true,
                 )
                 .clip(CircleShape)
                 .clickable {
@@ -1021,6 +1024,7 @@ private fun SimpleBottomDock(
                     enabled = liquidGlassEnabled,
                     isDark = true,
                     shape = pillShape,
+                    transparentWhenDisabled = true,
                 )
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1031,18 +1035,29 @@ private fun SimpleBottomDock(
                     .width(58.dp)
                     .fillMaxHeight()
                     .clip(pillShape)
-                    .background(if (isShuffleEnabled) Glass.CapsuleFill else Color.Transparent, pillShape)
-                    .then(if (isShuffleEnabled) Modifier.rim(pillShape, isDark = true) else Modifier)
+                    .background(
+                        if (isShuffleEnabled && liquidGlassEnabled) Glass.CapsuleFill else Color.Transparent,
+                        pillShape
+                    )
+                    .then(
+                        if (isShuffleEnabled && liquidGlassEnabled) Modifier.rim(pillShape, isDark = true) else Modifier
+                    )
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onShuffleToggle()
                     },
                 contentAlignment = Alignment.Center
             ) {
+                val shuffleTint = when {
+                    isShuffleEnabled && !liquidGlassEnabled -> MeowsicNavTokens.AppleRed
+                    isShuffleEnabled -> Color.White
+                    !liquidGlassEnabled -> Color.White.copy(alpha = 0.65f)
+                    else -> Color.White.copy(alpha = 0.78f)
+                }
                 Icon(
                     imageVector = Icons.Rounded.Shuffle,
                     contentDescription = if (isShuffleEnabled) "Shuffle on" else "Shuffle off",
-                    tint = if (isShuffleEnabled) Color.White else Color.White.copy(alpha = 0.78f),
+                    tint = shuffleTint,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1052,14 +1067,25 @@ private fun SimpleBottomDock(
                     .width(58.dp)
                     .fillMaxHeight()
                     .clip(pillShape)
-                    .background(if (isRepeatActive) Glass.CapsuleFill else Color.Transparent, pillShape)
-                    .then(if (isRepeatActive) Modifier.rim(pillShape, isDark = true) else Modifier)
+                    .background(
+                        if (isRepeatActive && liquidGlassEnabled) Glass.CapsuleFill else Color.Transparent,
+                        pillShape
+                    )
+                    .then(
+                        if (isRepeatActive && liquidGlassEnabled) Modifier.rim(pillShape, isDark = true) else Modifier
+                    )
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onRepeatToggle()
                     },
                 contentAlignment = Alignment.Center
             ) {
+                val repeatTint = when {
+                    isRepeatActive && !liquidGlassEnabled -> MeowsicNavTokens.AppleRed
+                    isRepeatActive -> Color.White
+                    !liquidGlassEnabled -> Color.White.copy(alpha = 0.65f)
+                    else -> Color.White.copy(alpha = 0.78f)
+                }
                 Icon(
                     imageVector = if (repeatMode == RepeatMode.ONE) {
                         Icons.Rounded.RepeatOne
@@ -1067,7 +1093,7 @@ private fun SimpleBottomDock(
                         Icons.Rounded.Repeat
                     },
                     contentDescription = "Repeat mode",
-                    tint = if (isRepeatActive) Color.White else Color.White.copy(alpha = 0.78f),
+                    tint = repeatTint,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1080,6 +1106,7 @@ private fun SimpleBottomDock(
                     backdrop = playerBackdrop,
                     enabled = liquidGlassEnabled,
                     isDark = true,
+                    transparentWhenDisabled = true,
                 )
                 .clip(CircleShape)
                 .clickable {
@@ -1089,7 +1116,7 @@ private fun SimpleBottomDock(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.Lyrics,
+                painter = painterResource(id = R.drawable.ic_meowsic_lyrics),
                 contentDescription = "Fullscreen lyrics",
                 tint = Color.White,
                 modifier = Modifier.size(22.dp)

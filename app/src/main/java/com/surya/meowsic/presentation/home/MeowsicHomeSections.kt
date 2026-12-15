@@ -226,7 +226,11 @@ fun QuickStartPagerSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(columns, key = { col -> col.firstOrNull()?.id ?: col.hashCode() }) { columnTracks ->
+            items(
+                items = columns,
+                key = { col -> col.firstOrNull()?.id ?: col.hashCode() },
+                contentType = { "quick_picks_column" }
+            ) { columnTracks ->
                 Column(
                     modifier = Modifier.width(312.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -267,7 +271,11 @@ fun StandardCarouselSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            items(section.items, key = { it.id }) { card ->
+            items(
+                items = section.items,
+                key = { it.id },
+                contentType = { "carousel_card" }
+            ) { card ->
                 StandardFeedCard(card = card, onClick = { onCardClick(card) })
             }
         }
@@ -375,7 +383,11 @@ fun CompactRecentsSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(section.items, key = { it.id }) { item ->
+            items(
+                items = section.items,
+                key = { it.id },
+                contentType = { "recent_track_tile" }
+            ) { item ->
                 Column(
                     modifier = Modifier
                         .width(114.dp)
@@ -566,7 +578,11 @@ fun MoreLikeArtistSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            items(section.items, key = { it.id }) { card ->
+            items(
+                items = section.items,
+                key = { it.id },
+                contentType = { "carousel_card" }
+            ) { card ->
                 StandardFeedCard(card = card, onClick = { onCardClick(card) })
             }
         }
@@ -593,7 +609,11 @@ fun CircularArtistsSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            items(section.artists, key = { it.id }) { artist ->
+            items(
+                items = section.artists,
+                key = { it.id },
+                contentType = { "circular_artist_tile" }
+            ) { artist ->
                 Column(
                     modifier = Modifier
                         .width(148.dp)

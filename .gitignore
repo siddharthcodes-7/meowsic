@@ -15,3 +15,16 @@
 local.properties
 AUDIT.md
 artifacts/
+
+# Keystores & secrets
+*.jks
+*.keystore
+
+# Built APKs & release outputs
+*.apk
+*.aab
+app/release/
+app/debug/
+app/build/
+build/
+mapping.txt

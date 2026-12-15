@@ -170,6 +170,24 @@ object MeowsicQueryClient {
     }
 
     /**
+     * Seeds cached data from disk without marking it fresh so SWR revalidates silently in background.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun <T> seedIfEmpty(key: String, data: T, dataUpdatedAt: Long = 0L) {
+        val entry = getOrCreateEntry<T>(key, QueryOptions())
+        if (entry.stateFlow.value.data == null) {
+            entry.lastAccessedAt = System.currentTimeMillis()
+            entry.stateFlow.value = entry.stateFlow.value.copy(
+                data = data,
+                isLoading = false,
+                isStale = true,
+                error = null,
+                dataUpdatedAt = dataUpdatedAt
+            )
+        }
+    }
+
+    /**
      * Mark matching queries as stale (e.g., `invalidateQueries("home:")` or `invalidateQueries("playlist:")`).
      * Next observer/fetch will immediately revalidate in the background while keeping cached data visible.
      */

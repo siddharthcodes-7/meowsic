@@ -28,11 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -70,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.surya.meowsic.R
 import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.data.lyrics.LyricsUiState
 import com.surya.meowsic.domain.Song
@@ -261,13 +261,11 @@ fun MeowsicSimpleClassicPlayer(
 
                         ClassicUtilityRow(
                             downloadStatus = downloadStatus,
-                            isSleepTimerActive = sleepTimerState.isActive,
                             isInAnyPlaylist = isInAnyPlaylist,
                             accentBright = accentBright,
                             playerBackdrop = playerBackdrop,
                             liquidGlassEnabled = liquidGlassEnabled,
                             onDownloadClick = onDownloadClick,
-                            onOpenSleepTimer = { showSleepTimerSheet = true },
                             onOpenLyrics = onOpenLyrics,
                             onAddToPlaylistClick = onAddToPlaylistClick,
                             onOpenQueue = onOpenQueue
@@ -354,6 +352,7 @@ private fun ClassicTopBar(
                     backdrop = playerBackdrop,
                     enabled = liquidGlassEnabled,
                     isDark = true,
+                    transparentWhenDisabled = true,
                 )
                 .clip(CircleShape)
                 .clickable {
@@ -403,6 +402,7 @@ private fun ClassicTopBar(
                         backdrop = playerBackdrop,
                         enabled = liquidGlassEnabled,
                         isDark = true,
+                        transparentWhenDisabled = true,
                     )
                     .clip(CircleShape)
                     .clickable {
@@ -492,9 +492,10 @@ private fun ClassicTopBar(
                     text = { Text("Lyrics", color = Color.White) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Lyrics,
+                            painter = painterResource(id = R.drawable.ic_meowsic_lyrics),
                             contentDescription = null,
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
                         )
                     },
                     onClick = {
@@ -775,13 +776,11 @@ private fun ClassicTransportControls(
 @Composable
 private fun ClassicUtilityRow(
     downloadStatus: DownloadStatus,
-    isSleepTimerActive: Boolean,
     isInAnyPlaylist: Boolean,
     accentBright: Color,
     playerBackdrop: LayerBackdrop,
     liquidGlassEnabled: Boolean,
     onDownloadClick: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
     onOpenLyrics: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onOpenQueue: () -> Unit
@@ -803,6 +802,7 @@ private fun ClassicUtilityRow(
                     backdrop = playerBackdrop,
                     enabled = liquidGlassEnabled,
                     isDark = true,
+                    transparentWhenDisabled = true,
                 )
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -846,27 +846,12 @@ private fun ClassicUtilityRow(
             IconButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpenSleepTimer()
-                },
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Timer,
-                    contentDescription = "Sleep timer",
-                    tint = if (isSleepTimerActive) accentBright else defaultTint,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-
-            IconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenLyrics()
                 },
                 modifier = Modifier.size(40.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                    painter = painterResource(id = R.drawable.ic_meowsic_lyrics),
                     contentDescription = "Expanded lyrics",
                     tint = defaultTint,
                     modifier = Modifier.size(20.dp)
@@ -881,6 +866,7 @@ private fun ClassicUtilityRow(
                     backdrop = playerBackdrop,
                     enabled = liquidGlassEnabled,
                     isDark = true,
+                    transparentWhenDisabled = true,
                 )
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically

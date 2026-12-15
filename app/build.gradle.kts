@@ -17,8 +17,8 @@ android {
         applicationId = "com.surya.meowsic"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 4
+        versionName = "3.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -49,7 +49,7 @@ ksp {
 }
 
 dependencies {
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.25.2")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
     implementation("io.coil-kt:coil-compose:2.6.0")
 
     // Real Liquid Glass backdrop blur, vibrancy & AGSL lens refraction (API 31+ blur, API 33+ shaders)
@@ -67,6 +67,9 @@ dependencies {
 
     // ViewModel Compose Support
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+
+    // Background periodic OTA checks
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // Room Database
     implementation(libs.androidx.room.runtime)

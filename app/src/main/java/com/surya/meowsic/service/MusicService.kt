@@ -10,14 +10,20 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -46,7 +52,36 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
+
+@UnstableApi
+internal object MeowsicAudioCache {
+    private const val CACHE_DIR_NAME = "meowsic_audio_cache"
+    private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L // 256 MB LRU chunk cache
+
+    @Volatile
+    private var instance: SimpleCache? = null
+
+    fun getInstance(context: Context): SimpleCache {
+        return instance ?: synchronized(this) {
+            instance ?: SimpleCache(
+                File(context.applicationContext.cacheDir, CACHE_DIR_NAME),
+                LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
+                StandaloneDatabaseProvider(context.applicationContext)
+            ).also { instance = it }
+        }
+    }
+
+    fun get(context: Context): SimpleCache = getInstance(context)
+
+    fun removeResource(context: Context, key: String?) {
+        if (key.isNullOrBlank()) return
+        runCatching {
+            getInstance(context).removeResource(key)
+        }
+    }
+}
 
 object PlaybackCallbacks {
     var onNext: (() -> Unit)? = null
@@ -66,6 +101,8 @@ class MusicService : MediaSessionService() {
     private val favouriteToggleMutex = Mutex()
     private var likedObserverJob: Job? = null
     private var observedMediaId: String? = null
+    private var activeTrackId: String? = null
+    private val retriedTrackIds = mutableSetOf<String>()
     private var currentIsFavourite: Boolean = false
     private var currentIsShuffle: Boolean = false
 
@@ -83,6 +120,27 @@ class MusicService : MediaSessionService() {
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(availableSessionCommands)
                 .build()
+        }
+
+        @OptIn(UnstableApi::class)
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>
+        ): ListenableFuture<MutableList<MediaItem>> {
+            val updated = mediaItems.map { item ->
+                val uriStr = item.localConfiguration?.uri?.toString().orEmpty()
+                if (uriStr.startsWith("http", ignoreCase = true) &&
+                    item.mediaId.isNotBlank() &&
+                    item.localConfiguration?.customCacheKey.isNullOrBlank()
+                ) {
+                    val key = buildSongCacheKey(item.mediaId, uriStr) ?: item.mediaId
+                    item.buildUpon().setCustomCacheKey(key).build()
+                } else {
+                    item
+                }
+            }.toMutableList()
+            return Futures.immediateFuture(updated)
         }
 
         override fun onCustomCommand(
@@ -120,55 +178,47 @@ class MusicService : MediaSessionService() {
             .setFallbackMaxPlaybackSpeed(1.0f)
             .build()
 
-        // Dynamically binds the exact per-URL User-Agent directly on DefaultHttpDataSource.Factory
-        // for http/https URIs while delegating local file:// URIs to DefaultDataSource.
-        val dynamicDataSourceFactory = DataSource.Factory {
-            object : DataSource {
-                private val transferListeners = mutableListOf<TransferListener>()
-                private var activeDelegate: DataSource? = null
+        // Inject exact per-URL User-Agent & Accept headers via ResolvingDataSource as the upstream
+        // of SimpleCache, and route local file:// / content:// URIs cleanly around CacheDataSource.
+        val upstreamHttpFactory = DataSource.Factory {
+            val baseHttp = DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(15_000)
+                .setAllowCrossProtocolRedirects(true)
+                .setUserAgent(null)
+                .createDataSource()
 
-                override fun addTransferListener(transferListener: TransferListener) {
-                    transferListeners.add(transferListener)
-                    activeDelegate?.addTransferListener(transferListener)
+            ResolvingDataSource(baseHttp) { dataSpec ->
+                val url = dataSpec.uri.toString()
+                val matchedUa = YouTubeStreamResolver.getUserAgentForUrl(url)
+                val headers = dataSpec.httpRequestHeaders.toMutableMap().apply {
+                    put("User-Agent", matchedUa)
+                    put("Accept", "*/*")
                 }
-
-                override fun open(dataSpec: DataSpec): Long {
-                    val uriString = dataSpec.uri.toString()
-                    val delegate: DataSource = if (uriString.startsWith("http", ignoreCase = true)) {
-                        val ua = YouTubeStreamResolver.getUserAgentForUrl(uriString)
-                        DefaultHttpDataSource.Factory()
-                            .setAllowCrossProtocolRedirects(true)
-                            .setConnectTimeoutMs(15_000)
-                            .setReadTimeoutMs(20_000)
-                            .setUserAgent(ua)
-                            .createDataSource()
-                    } else {
-                        DefaultDataSource.Factory(this@MusicService).createDataSource()
-                    }
-                    transferListeners.forEach { delegate.addTransferListener(it) }
-                    activeDelegate = delegate
-                    return delegate.open(dataSpec)
-                }
-
-                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                    return activeDelegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
-                }
-
-                override fun getUri(): Uri? = activeDelegate?.uri
-
-                override fun getResponseHeaders(): Map<String, List<String>> {
-                    return activeDelegate?.responseHeaders ?: emptyMap()
-                }
-
-                override fun close() {
-                    try {
-                        activeDelegate?.close()
-                    } finally {
-                        activeDelegate = null
-                    }
-                }
+                dataSpec.buildUpon()
+                    .setHttpRequestHeaders(headers)
+                    .build()
             }
         }
+
+        val audioCache = MeowsicAudioCache.getInstance(this)
+        val cacheDataSourceFactory = CacheDataSource.Factory()
+            .setCache(audioCache)
+            .setUpstreamDataSourceFactory(upstreamHttpFactory)
+            .setCacheKeyFactory { dataSpec ->
+                val uriStr = dataSpec.uri.toString()
+                dataSpec.key
+                    ?: buildSongCacheKey(YouTubeStreamResolver.getVideoIdForUrl(uriStr), uriStr)
+                    ?: uriStr
+            }
+            .setCacheWriteDataSinkFactory(
+                CacheDataSink.Factory()
+                    .setCache(audioCache)
+                    .setFragmentSize(2L * 1024L * 1024L)
+            )
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        val dynamicDataSourceFactory = DefaultDataSource.Factory(this, cacheDataSourceFactory)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(dynamicDataSourceFactory)
@@ -192,6 +242,7 @@ class MusicService : MediaSessionService() {
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_READY) {
+                            retriedTrackIds.clear()
                             val params = playbackParameters
                             if (params.speed != 1.0f || params.pitch != 1.0f) {
                                 setPlaybackParameters(PlaybackParameters.DEFAULT)
@@ -200,10 +251,70 @@ class MusicService : MediaSessionService() {
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        val nextId = mediaItem?.mediaId
+                        if (nextId != activeTrackId) {
+                            activeTrackId = nextId
+                            retriedTrackIds.clear()
+                        }
                         if (playbackParameters.speed != 1.0f || playbackParameters.pitch != 1.0f) {
                             setPlaybackParameters(PlaybackParameters.DEFAULT)
                         }
-                        observeLikedStateForMediaId(mediaItem?.mediaId)
+                        observeLikedStateForMediaId(nextId)
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        val httpCode = generateSequence(error.cause) { it.cause }
+                            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                            .firstOrNull()
+                            ?.responseCode
+                        val failingItem = currentMediaItem
+                        val trackId = failingItem?.mediaId.orEmpty()
+                        val customKey = failingItem?.localConfiguration?.customCacheKey
+                        val streamUrl = failingItem?.localConfiguration?.uri?.toString().orEmpty()
+
+                        if (httpCode == 403 || httpCode == 410 ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                        ) {
+                            // Evict stale SimpleCache chunks & URL resolver entries before recovery retry runs.
+                            val inferredKey = buildSongCacheKey(trackId, streamUrl)
+                            MeowsicAudioCache.removeResource(this@MusicService, customKey)
+                            MeowsicAudioCache.removeResource(this@MusicService, inferredKey)
+                            MeowsicAudioCache.removeResource(this@MusicService, trackId)
+                            MeowsicAudioCache.removeResource(this@MusicService, streamUrl)
+                            if (trackId.isNotBlank()) YouTubeStreamResolver.invalidateCache(trackId)
+                            if (streamUrl.isNotBlank()) YouTubeStreamResolver.invalidateCache(streamUrl)
+
+                            // If no UI controller owns the retry callback, recover once cleanly in-service.
+                            val resumePosMs = currentPosition.coerceAtLeast(0L)
+                            if (PlaybackCallbacks.onNext == null &&
+                                failingItem != null &&
+                                trackId.isNotBlank() &&
+                                retriedTrackIds.add(trackId)
+                            ) {
+                                serviceScope.launch {
+                                    val freshUrl = withContext(Dispatchers.IO) {
+                                        YouTubeStreamResolver.resolveAudioStream(
+                                            videoIdOrUrl = trackId,
+                                            forceRefresh = true,
+                                            forceFallback = true
+                                        )
+                                    }
+                                    if (!freshUrl.isNullOrBlank()) {
+                                        val nextCacheKey = buildSongCacheKey(trackId, freshUrl) ?: trackId
+                                        val rebuilt = failingItem.buildUpon()
+                                            .setUri(Uri.parse(freshUrl))
+                                            .setCustomCacheKey(nextCacheKey)
+                                            .apply {
+                                                YouTubeStreamResolver.getMimeTypeForUrl(freshUrl)?.let { setMimeType(it) }
+                                            }
+                                            .build()
+                                        setMediaItem(rebuilt, resumePosMs)
+                                        prepare()
+                                        play()
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -422,6 +533,14 @@ class MusicService : MediaSessionService() {
         } else {
             String.format(Locale.US, "%d:%02d", minutes, seconds)
         }
+    }
+
+    private fun buildSongCacheKey(trackId: String?, uriString: String): String? {
+        val cleanId = trackId?.takeIf { it.isNotBlank() } ?: return null
+        val itag = runCatching { Uri.parse(uriString).getQueryParameter("itag") }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        return if (itag != null) "$cleanId:$itag" else cleanId
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {

@@ -2,6 +2,7 @@ package com.surya.meowsic.presentation.home
 
 import android.app.Activity
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -95,6 +96,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -109,6 +111,10 @@ import com.surya.meowsic.data.import.YouTubeImportProgress
 import com.surya.meowsic.data.import.YouTubePlaylistImporter
 import com.surya.meowsic.data.preferences.MeowsicAppearancePrefs
 import com.surya.meowsic.data.preferences.MeowsicDownloadQuality
+import com.surya.meowsic.data.update.MeowsicRemoteCheckResult
+import com.surya.meowsic.data.update.MeowsicUpdateManager
+import com.surya.meowsic.presentation.components.MeowsicAnnouncementDialog
+import com.surya.meowsic.presentation.components.MeowsicUpdateDialog
 import com.surya.meowsic.presentation.player.MeowsicSimpleUiPreferences
 import com.surya.meowsic.presentation.player.MeowsicSimpleUiVariant
 import com.surya.meowsic.presentation.player.MeowsicSliderPreferences
@@ -345,6 +351,10 @@ fun MeowsicSettingScreen(
     var showSliderStyleDialog by rememberSaveable { mutableStateOf(false) }
     var showDownloadQualityDialog by rememberSaveable { mutableStateOf(false) }
     var activeSubScreen by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var manualRemoteCheck by remember { mutableStateOf<MeowsicRemoteCheckResult?>(null) }
 
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -407,6 +417,45 @@ fun MeowsicSettingScreen(
                         text = "Settings",
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = colorScheme.onBackground
+                    )
+                }
+            }
+
+            item {
+                MeowsicSettingGroup(title = "Updates") {
+                    MeowsicSettingItem(
+                        title = "Check for updates",
+                        subtitle = when {
+                            isCheckingUpdate -> "Checking for updates…"
+                            updateStatusMessage != null -> updateStatusMessage!!
+                            else -> "v${BuildConfig.VERSION_NAME}"
+                        },
+                        onClick = if (isCheckingUpdate) {
+                            null
+                        } else {
+                            {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                isCheckingUpdate = true
+                                updateStatusMessage = null
+                                scope.launch {
+                                    val result = MeowsicUpdateManager.checkRemote(
+                                        context = context,
+                                        isManualCheck = true
+                                    )
+                                    isCheckingUpdate = false
+                                    when {
+                                        result.update != null || result.announcement != null -> {
+                                            manualRemoteCheck = result
+                                        }
+                                        else -> {
+                                            val upToDateMsg = "You're on the latest version (v${BuildConfig.VERSION_NAME})"
+                                            updateStatusMessage = upToDateMsg
+                                            Toast.makeText(context, upToDateMsg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -550,6 +599,24 @@ fun MeowsicSettingScreen(
                 Spacer(modifier = Modifier.height(16.dp))
                 YouTubePlaylistImportCard()
             }
+
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 28.dp, bottom = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "©2026 Meowsic v${BuildConfig.VERSION_NAME}\nsiddharth-dev",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 19.sp,
+                        textAlign = TextAlign.Center,
+                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    )
+                }
+            }
         }
 
         // Sibling Floating 42.dp Liquid Glass Back Button
@@ -597,6 +664,21 @@ fun MeowsicSettingScreen(
                     showDownloadQualityDialog = false
                 }
             )
+        }
+
+        when {
+            manualRemoteCheck?.update != null -> {
+                MeowsicUpdateDialog(
+                    updateInfo = manualRemoteCheck!!.update!!,
+                    onDismiss = { manualRemoteCheck = manualRemoteCheck?.copy(update = null) }
+                )
+            }
+            manualRemoteCheck?.announcement != null -> {
+                MeowsicAnnouncementDialog(
+                    announcement = manualRemoteCheck!!.announcement!!,
+                    onDismiss = { manualRemoteCheck = manualRemoteCheck?.copy(announcement = null) }
+                )
+            }
         }
     }
 }

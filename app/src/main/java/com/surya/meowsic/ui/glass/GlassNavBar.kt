@@ -91,9 +91,14 @@ fun GlassNavBar(
                     modifier = Modifier.size(BarSize.IconSize)
                 )
                 if (showLabels) {
+                    val labelColor = if (isDark && !isSelected) {
+                        contentInk.copy(alpha = 0.88f / TabMotion.IdleTabAlphaDark)
+                    } else {
+                        contentInk
+                    }
                     Text(
                         text = item.label,
-                        color = contentInk,
+                        color = labelColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
@@ -162,7 +167,11 @@ internal fun DetachedSearchGlassNavRow(
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = "Search",
-                tint = if (selectedTab == 1) accentColor else contentInk,
+                tint = when {
+                    selectedTab == 1 -> accentColor
+                    isDark -> MeowsicNavTokens.NavIdleIcon
+                    else -> MeowsicNavTokens.LightNavIdleIcon
+                },
                 modifier = Modifier.size(BarSize.IconSize)
             )
         }

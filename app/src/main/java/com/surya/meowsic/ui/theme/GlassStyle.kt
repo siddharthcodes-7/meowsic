@@ -98,6 +98,7 @@ fun Modifier.liquidGlass(
     fallbackColor: Color = Glass.DarkFallbackFill,
     enabled: Boolean = true,
     isDark: Boolean = true,
+    transparentWhenDisabled: Boolean = false,
 ): Modifier = if (enabled && Glass.supportsBlur) {
     this.drawBackdrop(
         backdrop = backdrop,
@@ -110,6 +111,9 @@ fun Modifier.liquidGlass(
         highlight = { Highlight.Default.copy(alpha = Glass.RimAlpha) }, // directional rim light
         onDrawSurface = { drawRect(scrim) },
     )
+} else if (transparentWhenDisabled) {
+    // Borderless icon/control mode for player buttons when Liquid Glass is OFF
+    this
 } else {
     // Liquid Glass OFF or API below 31: neutral translucent fallback + directional rim
     this
@@ -128,6 +132,7 @@ fun Modifier.liquidGlassIconButton(
     scrim: Color = Glass.scrimFor(isDark = isDark),
     lensHeight: Dp = Glass.TopButtonLensHeight,
     lensAmount: Dp = Glass.TopButtonLensAmount,
+    transparentWhenDisabled: Boolean = false,
 ): Modifier = this.liquidGlass(
     backdrop = backdrop,
     shape = CircleShape,
@@ -138,6 +143,7 @@ fun Modifier.liquidGlassIconButton(
     fallbackColor = Glass.fallbackFill(isDark),
     enabled = enabled,
     isDark = isDark,
+    transparentWhenDisabled = transparentWhenDisabled,
 )
 
 /**
@@ -152,6 +158,7 @@ fun Modifier.liquidGlassPill(
     scrim: Color = Glass.scrimFor(isDark = isDark),
     lensHeight: Dp = Glass.LensHeight,
     lensAmount: Dp = Glass.LensAmount,
+    transparentWhenDisabled: Boolean = false,
 ): Modifier = this.liquidGlass(
     backdrop = backdrop,
     shape = shape,
@@ -162,6 +169,7 @@ fun Modifier.liquidGlassPill(
     fallbackColor = Glass.fallbackFill(isDark),
     enabled = enabled,
     isDark = isDark,
+    transparentWhenDisabled = transparentWhenDisabled,
 )
 
 /**

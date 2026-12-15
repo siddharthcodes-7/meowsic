@@ -290,6 +290,11 @@ fun LiquidBottomTabs(
 
                 if (isDragging) {
                     val nearest = resolvedThumbState.activeTargetIndex.fastCoerceIn(0, maxIdx)
+                    if (!removeAnimations) {
+                        resolvedThumbState.triggerSelect(nearest, animationScope)
+                    } else {
+                        resolvedThumbState.snapTo(nearest, animationScope)
+                    }
                     currentOnTabSelected(nearest)
                 } else if (!upInside && !removeAnimations) {
                     resolvedThumbState.relax(animationScope)

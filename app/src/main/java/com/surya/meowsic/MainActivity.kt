@@ -15,6 +15,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -48,6 +50,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -121,11 +124,16 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.surya.meowsic.data.audio.MeowsicEqualizerEngine
 import com.surya.meowsic.data.auth.YouTubeAccountManager
 import com.surya.meowsic.data.preferences.MeowsicAppearancePrefs
+import com.surya.meowsic.data.update.MeowsicRemoteCheckResult
+import com.surya.meowsic.data.update.MeowsicUpdateManager
+import com.surya.meowsic.data.update.MeowsicUpdateNotifier
 import com.surya.meowsic.presentation.components.LocalMeowsicTrackActionSheetHost
+import com.surya.meowsic.presentation.components.MeowsicAnnouncementDialog
 import com.surya.meowsic.presentation.components.MeowsicMorphingDockLayout
 import com.surya.meowsic.presentation.components.MeowsicNavTabIcon
 import com.surya.meowsic.presentation.components.MeowsicTrackActionSheetController
 import com.surya.meowsic.presentation.components.MeowsicTrackActionSheetOverlay
+import com.surya.meowsic.presentation.components.MeowsicUpdateDialog
 import com.surya.meowsic.presentation.components.meowsicFoldedCircle
 import com.surya.meowsic.presentation.components.meowsicUnfoldingTabs
 import com.surya.meowsic.presentation.home.HomeScreen
@@ -180,8 +188,11 @@ class MeowsicLibraryChromeBridge {
 }
 
 class MainActivity : ComponentActivity() {
+    private var openUpdateTrigger by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleUpdateIntent(intent)
         android.util.Log.d("Glass", "api=${Build.VERSION.SDK_INT} shaders=${Glass.supportsShaders}")
         MeowsicGlassPreferences.init(this)
         MeowsicAppearancePrefs.init(this)
@@ -200,8 +211,21 @@ class MainActivity : ComponentActivity() {
                 isMonochrome = isMonochrome,
                 colorSchemeOverride = resolvedColorScheme
             ) {
-                MeowsicApp()
+                MeowsicApp(openUpdateTrigger = openUpdateTrigger)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateIntent(intent)
+    }
+
+    private fun handleUpdateIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(MeowsicUpdateNotifier.EXTRA_OPEN_UPDATE, false) == true) {
+            intent.removeExtra(MeowsicUpdateNotifier.EXTRA_OPEN_UPDATE)
+            openUpdateTrigger++
         }
     }
 
@@ -211,22 +235,18 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private val TabSlideEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+private const val TAB_SLIDE_MS = 320
+
 @Composable
 fun MeowsicApp(
-    searchViewModel: SearchViewModel = viewModel()
+    searchViewModel: SearchViewModel = viewModel(),
+    openUpdateTrigger: Int = 0
 ) {
     val context = LocalContext.current
     val libraryViewModel: LibraryViewModel = viewModel()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var showHelloSplash by rememberSaveable { mutableStateOf(true) }
     val compactNavMode by MeowsicAppearancePrefs.compactNavMode.collectAsState()
-
-    LaunchedEffect(Unit) {
-        if (showHelloSplash) {
-            kotlinx.coroutines.delay(1200L)
-            showHelloSplash = false
-        }
-    }
 
     val currentSong by searchViewModel.currentSong.collectAsState()
     val isPlaying by searchViewModel.isPlaying.collectAsState()
@@ -242,8 +262,28 @@ fun MeowsicApp(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val rootBackgroundColor = MaterialTheme.colorScheme.background
+    val homeListState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+    val libraryListState = rememberLazyListState()
     val tabThumbState = remember { TabThumbState(initial = selectedTab) }
     val tabTimingTracker = remember { TabSwitchTimingTracker() }
+    var remoteCheck by remember { mutableStateOf<MeowsicRemoteCheckResult?>(null) }
+
+    LaunchedEffect(openUpdateTrigger) {
+        val fromNotificationTap = openUpdateTrigger > 0
+        val result = runCatching {
+            MeowsicUpdateManager.checkRemote(context, isManualCheck = fromNotificationTap)
+        }.getOrNull()
+        if (result != null) {
+            remoteCheck = result
+            result.update?.let {
+                MeowsicUpdateNotifier.markVersionNotified(context, it.versionCode, it.versionName)
+            }
+            result.announcement?.let {
+                MeowsicUpdateNotifier.markAnnouncementNotified(context, it.id)
+            }
+        }
+    }
 
     val handleTabClick: (Int) -> Unit = { index ->
         val targetIndex = index.coerceIn(0, 2)
@@ -384,35 +424,44 @@ fun MeowsicApp(
                     transitionSpec = {
                         val forward = targetState > initialState
                         (slideInHorizontally(
-                            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-                        ) { if (forward) it / 3 else -it / 3 } +
-                            fadeIn(animationSpec = tween(durationMillis = 220)))
+                            animationSpec = tween(durationMillis = TAB_SLIDE_MS, easing = TabSlideEasing),
+                            initialOffsetX = { fullWidth -> if (forward) fullWidth else -fullWidth }
+                        ) + fadeIn(animationSpec = tween(durationMillis = 220)))
                             .togetherWith(
                                 slideOutHorizontally(
-                                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-                                ) { if (forward) -it / 3 else it / 3 } +
-                                    fadeOut(animationSpec = tween(durationMillis = 180))
-                            )
+                                    animationSpec = tween(durationMillis = TAB_SLIDE_MS, easing = TabSlideEasing),
+                                    targetOffsetX = { fullWidth -> if (forward) -fullWidth else fullWidth }
+                                ) + fadeOut(animationSpec = tween(durationMillis = 200))
+                            ) using SizeTransform(clip = true)
                     },
                     label = "mainTabSlideTransition"
                 ) { tabIndex ->
-                    tabStateHolder.SaveableStateProvider(key = tabIndex) {
-                        when (tabIndex) {
-                            0 -> HomeScreen(
-                                searchViewModel = searchViewModel,
-                                libraryViewModel = libraryViewModel,
-                                homeChrome = homeChrome,
-                                onNavigateToSearch = { handleTabClick(1) },
-                                onNavigateToLibrary = { handleTabClick(2) }
-                            )
-                            1 -> SearchScreen(
-                                viewModel = searchViewModel,
-                                libraryViewModel = libraryViewModel
-                            )
-                            2 -> LibraryScreen(
-                                searchViewModel = searchViewModel,
-                                libraryChrome = libraryChrome
-                            )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(rootBackgroundColor)
+                    ) {
+                        tabStateHolder.SaveableStateProvider(key = tabIndex) {
+                            when (tabIndex) {
+                                0 -> HomeScreen(
+                                    searchViewModel = searchViewModel,
+                                    libraryViewModel = libraryViewModel,
+                                    homeChrome = homeChrome,
+                                    listState = homeListState,
+                                    onNavigateToSearch = { handleTabClick(1) },
+                                    onNavigateToLibrary = { handleTabClick(2) }
+                                )
+                                1 -> SearchScreen(
+                                    viewModel = searchViewModel,
+                                    libraryViewModel = libraryViewModel,
+                                    idleListState = searchListState
+                                )
+                                2 -> LibraryScreen(
+                                    searchViewModel = searchViewModel,
+                                    libraryChrome = libraryChrome,
+                                    listState = libraryListState
+                                )
+                            }
                         }
                     }
                 }
@@ -430,15 +479,15 @@ fun MeowsicApp(
                     transitionSpec = {
                         val forward = targetState > initialState
                         (slideInHorizontally(
-                            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-                        ) { if (forward) it / 3 else -it / 3 } +
-                            fadeIn(animationSpec = tween(durationMillis = 220)))
+                            animationSpec = tween(durationMillis = TAB_SLIDE_MS, easing = TabSlideEasing),
+                            initialOffsetX = { fullWidth -> if (forward) fullWidth else -fullWidth }
+                        ) + fadeIn(animationSpec = tween(durationMillis = 220)))
                             .togetherWith(
                                 slideOutHorizontally(
-                                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-                                ) { if (forward) -it / 3 else it / 3 } +
-                                    fadeOut(animationSpec = tween(durationMillis = 180))
-                            )
+                                    animationSpec = tween(durationMillis = TAB_SLIDE_MS, easing = TabSlideEasing),
+                                    targetOffsetX = { fullWidth -> if (forward) -fullWidth else fullWidth }
+                                ) + fadeOut(animationSpec = tween(durationMillis = 200))
+                            ) using SizeTransform(clip = true)
                     },
                     label = "topGlassChromeTransition"
                 ) { tabIndex ->
@@ -449,7 +498,7 @@ fun MeowsicApp(
                                 accountAvatarUrl = accountState.avatarUrl.takeIf { accountState.isLoggedIn },
                                 onProfileClick = homeChrome.onOpenProfile,
                                 onSettingsClick = homeChrome.onOpenSettings,
-                                onSearchClick = { selectedTab = 1 }
+                                onSearchClick = { handleTabClick(1) }
                             )
                         }
                         1 -> MeowsicSearchTopGlassBar(
@@ -611,23 +660,17 @@ fun MeowsicApp(
                 )
             }
 
-            AnimatedVisibility(
-                visible = showHelloSplash,
-                modifier = Modifier.fillMaxSize(),
-                enter = fadeIn(tween(100)),
-                exit = fadeOut(tween(450, easing = FastOutSlowInEasing))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(androidx.compose.ui.graphics.Color.Black),
-                    contentAlignment = Alignment.Center
-                ) {
-                    androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_hello_fullscreen),
-                        contentDescription = "hello",
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
+            when {
+                remoteCheck?.update != null -> {
+                    MeowsicUpdateDialog(
+                        updateInfo = remoteCheck!!.update!!,
+                        onDismiss = { remoteCheck = remoteCheck?.copy(update = null) }
+                    )
+                }
+                remoteCheck?.announcement != null -> {
+                    MeowsicAnnouncementDialog(
+                        announcement = remoteCheck!!.announcement!!,
+                        onDismiss = { remoteCheck = remoteCheck?.copy(announcement = null) }
                     )
                 }
             }

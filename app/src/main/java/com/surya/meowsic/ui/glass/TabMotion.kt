@@ -60,8 +60,8 @@ object TabMotion {
     val ThumbLensHeightLifted = 16.dp
     val ThumbLensAmountIdle = 8.dp
     val ThumbLensAmountLifted = 28.dp
-    const val IdleTabAlphaDark = 0.68f
-    const val IdleTabAlphaLight = 0.58f
+    const val IdleTabAlphaDark = 0.94f
+    const val IdleTabAlphaLight = 0.72f
     const val LiftedLensSurfaceAlpha = 0.02f
     const val LightFallbackRimFactor = 0.35f
     val ThumbInnerShadowRadius = 8.dp
@@ -160,7 +160,7 @@ class TabThumbState(
         travelJob?.cancel()
         travelJob = scope.launch {
             positionMutex.mutate {
-                position.animateTo(clamped, TabMotion.PositionSpring)
+                position.snapTo(clamped)
             }
         }
     }

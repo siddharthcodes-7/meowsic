@@ -43,7 +43,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -115,6 +117,7 @@ import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.data.download.MeowsicDownloadManager
 import com.surya.meowsic.data.home.MeowsicHomeFeedClient
 import com.surya.meowsic.data.local.model.PlaylistWithCount
+import com.surya.meowsic.data.preferences.MeowsicAppearancePrefs
 import com.surya.meowsic.data.together.MeowsicTogetherEngine
 import com.surya.meowsic.domain.Song
 import com.surya.meowsic.presentation.components.MeowsicAddToPlaylistOverlay
@@ -158,6 +161,7 @@ import kotlin.math.sqrt
 fun LibraryScreen(
     searchViewModel: SearchViewModel = viewModel(),
     libraryChrome: MeowsicLibraryChromeBridge? = null,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val libraryViewModel: LibraryViewModel = viewModel()
     val likedSongs by libraryViewModel.likedSongs.collectAsState()
@@ -185,6 +189,7 @@ fun LibraryScreen(
     val librarySnackbarPadding = libraryBottomPadding
 
     var showLikedSongs by rememberSaveable { mutableStateOf(false) }
+    val libraryListState = listState
     var showDownloadedSongs by rememberSaveable { mutableStateOf(false) }
     var selectedPlaylistId by rememberSaveable { mutableStateOf<Long?>(null) }
     var activeYtPlaylist by remember { mutableStateOf<SyncedYouTubePlaylist?>(null) }
@@ -193,9 +198,14 @@ fun LibraryScreen(
     var ytTracksCache by remember { mutableStateOf<Map<String, List<Song>>>(emptyMap()) }
     var optionsTargetYtPlaylist by remember { mutableStateOf<SyncedYouTubePlaylist?>(null) }
     var loadingYtOptionsBrowseId by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var showTogether by rememberSaveable { mutableStateOf(false) }
-    var isGridView by rememberSaveable { mutableStateOf(false) }
+    val initialGridMode = remember {
+        MeowsicAppearancePrefs.ensureInit(context)
+        MeowsicAppearancePrefs.libraryPlaylistGridMode.value
+    }
+    val isGridView by MeowsicAppearancePrefs.libraryPlaylistGridMode.collectAsState(initial = initialGridMode)
     var playlistToRename by remember { mutableStateOf<PlaylistWithCount?>(null) }
     var editingCoverPlaylistId by remember { mutableStateOf<Long?>(null) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
@@ -231,7 +241,6 @@ fun LibraryScreen(
         }
     }
 
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     suspend fun resolveYtPlaylistTracks(
@@ -858,6 +867,7 @@ fun LibraryScreen(
                 ) {
                 // LazyColumn recorded cleanly into MainActivity's single root backdrop
                 LazyColumn(
+                    state = libraryListState,
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MeowsicDesignTokens.BackgroundBody),
@@ -929,7 +939,11 @@ fun LibraryScreen(
                                 fontWeight = FontWeight.Medium
                             )
                             Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { isGridView = !isGridView }) {
+                            IconButton(
+                                onClick = {
+                                    MeowsicAppearancePrefs.setLibraryPlaylistGridMode(context, !isGridView)
+                                }
+                            ) {
                                 Icon(
                                     imageVector = if (isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
                                     contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
@@ -1027,7 +1041,7 @@ fun LibraryScreen(
                         }
                         !isGridView -> {
                             // Mode A: Borderless Editorial Playlist Rows (local followed seamlessly by synced)
-                            items(playlistRows, key = { it.key }) { entry ->
+                            items(playlistRows, key = { it.key }, contentType = { "library_playlist_row" }) { entry ->
                                 when (entry) {
                                     is LibraryPlaylistEntry.Local -> {
                                         val item = entry.item
@@ -1081,7 +1095,11 @@ fun LibraryScreen(
                         }
                         else -> {
                             // Mode B: 2-Column Square Cover Grid (unified local + synced)
-                            items(combinedGridRows, key = { row -> "grid_row_${row.first().key}" }) { rowItems ->
+                            items(
+                                items = combinedGridRows,
+                                key = { row -> "grid_row_${row.first().key}" },
+                                contentType = { "library_playlist_grid_row" }
+                            ) { rowItems ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

@@ -80,8 +80,8 @@ object MeowsicRecommendationEngine {
                 events.subList(MAX_HISTORY_EVENTS, events.size).clear()
             }
         }
-        recomputeProfile()
         scope.launch {
+            recomputeProfile()
             saveToDisk()
         }
     }

@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -65,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,6 +84,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -112,6 +116,7 @@ import com.surya.meowsic.ui.glass.formatDurationMs
 import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
 import com.surya.meowsic.ui.theme.Glass
 import com.surya.meowsic.ui.theme.LiquidGlassTokens
+import com.surya.meowsic.ui.theme.LocalMeowsicMonochromeTheme
 import com.surya.meowsic.ui.theme.liquidGlassIconButton
 import com.surya.meowsic.ui.theme.liquidGlassPill
 import com.surya.meowsic.ui.theme.liquidGlassSheet
@@ -200,6 +205,7 @@ fun FullScreenPlayer(
     }
 
     val palette = LocalAmbientPalette.current
+    val tonalPalette = rememberDefaultPlayerTonalPalette(palette)
     val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
     val playerBackdrop = rememberLayerBackdrop()
     val queueBackdrop = rememberLayerBackdrop()
@@ -411,10 +417,12 @@ fun FullScreenPlayer(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .liquidGlassIconButton(
+                                    .defaultPlayerSurface(
                                         backdrop = playerBackdrop,
-                                        enabled = liquidGlassEnabled,
-                                        isDark = true,
+                                        liquidGlassEnabled = liquidGlassEnabled,
+                                        shape = CircleShape,
+                                        tonalFill = tonalPalette.actionButtonTonalFill,
+                                        isIconButton = true,
                                     )
                                     .clip(CircleShape)
                                     .clickable {
@@ -433,10 +441,11 @@ fun FullScreenPlayer(
                             Box(
                                 modifier = Modifier
                                     .height(44.dp)
-                                    .liquidGlassPill(
+                                    .defaultPlayerSurface(
                                         backdrop = playerBackdrop,
-                                        enabled = liquidGlassEnabled,
-                                        isDark = true,
+                                        liquidGlassEnabled = liquidGlassEnabled,
+                                        shape = RoundedCornerShape(percent = 50),
+                                        tonalFill = tonalPalette.actionButtonTonalFill,
                                     )
                                     .clip(RoundedCornerShape(percent = 50))
                                     .clickable {
@@ -585,10 +594,12 @@ fun FullScreenPlayer(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .liquidGlassIconButton(
+                            .defaultPlayerSurface(
                                 backdrop = playerBackdrop,
-                                enabled = liquidGlassEnabled,
-                                isDark = true,
+                                liquidGlassEnabled = liquidGlassEnabled,
+                                shape = CircleShape,
+                                tonalFill = tonalPalette.actionButtonTonalFill,
+                                isIconButton = true,
                             )
                             .clip(CircleShape)
                             .clickable(onClick = handleDownloadClick),
@@ -625,10 +636,12 @@ fun FullScreenPlayer(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .liquidGlassIconButton(
+                            .defaultPlayerSurface(
                                 backdrop = playerBackdrop,
-                                enabled = liquidGlassEnabled,
-                                isDark = true,
+                                liquidGlassEnabled = liquidGlassEnabled,
+                                shape = CircleShape,
+                                tonalFill = tonalPalette.actionButtonTonalFill,
+                                isIconButton = true,
                             )
                             .clip(CircleShape)
                             .clickable {
@@ -711,7 +724,7 @@ fun FullScreenPlayer(
             // 5. Meowsic AnimatedPlaybackControls (Morphing Weights + Play/Pause Squircle)
             MeowsicAnimatedPlaybackControls(
                 isPlaying = isPlaying,
-                palette = palette,
+                tonalPalette = tonalPalette,
                 liquidGlassEnabled = liquidGlassEnabled,
                 playerBackdrop = playerBackdrop,
                 onPrevious = { viewModel.playPrevious() },
@@ -726,7 +739,7 @@ fun FullScreenPlayer(
                 isShuffleEnabled = isShuffle,
                 repeatMode = repeatMode,
                 isFavorite = isLiked,
-                palette = palette,
+                tonalPalette = tonalPalette,
                 liquidGlassEnabled = liquidGlassEnabled,
                 playerBackdrop = playerBackdrop,
                 onShuffleToggle = { viewModel.toggleShuffle() },
@@ -927,13 +940,133 @@ private fun FullscreenLyricsOverlayHost(
     }
 }
 
+@Immutable
+private data class DefaultPlayerTonalPalette(
+    val playPauseTonalFill: Color,
+    val skipTonalFill: Color,
+    val bottomBarContainerFill: Color,
+    val bottomSegmentIdleFill: Color,
+    val bottomSegmentActiveFill: Color,
+    val actionButtonTonalFill: Color,
+)
+
+@Composable
+private fun rememberDefaultPlayerTonalPalette(
+    palette: LiquidGlassTokens.AmbientPalette
+): DefaultPlayerTonalPalette {
+    val isMonochrome = LocalMeowsicMonochromeTheme.current
+    val rawDominant = lerp(palette.primaryContainer, palette.primary, 0.40f)
+    val songDominantColor = if (rawDominant.luminance() > 0.42f) {
+        lerp(rawDominant, palette.surfaceContainer, 0.42f)
+    } else {
+        rawDominant
+    }
+    val hasSongColor = !isMonochrome && songDominantColor.luminance() >= 0.015f
+
+    val animSpec = tween<Color>(durationMillis = 380, easing = FastOutSlowInEasing)
+    val playPauseTonalFill by animateColorAsState(
+        targetValue = if (hasSongColor) {
+            lerp(songDominantColor, Color.White, 0.24f).copy(alpha = 0.78f)
+        } else {
+            Color.White.copy(alpha = 0.22f)
+        },
+        animationSpec = animSpec,
+        label = "tonalPlayPause"
+    )
+    val skipTonalFill by animateColorAsState(
+        targetValue = if (hasSongColor) {
+            lerp(songDominantColor, Color.White, 0.12f).copy(alpha = 0.56f)
+        } else {
+            Color.White.copy(alpha = 0.14f)
+        },
+        animationSpec = animSpec,
+        label = "tonalSkip"
+    )
+    val bottomBarContainerFill by animateColorAsState(
+        targetValue = if (hasSongColor) {
+            lerp(palette.surfaceContainer, Color.Black, 0.28f).copy(alpha = 0.65f)
+        } else {
+            Color.White.copy(alpha = 0.10f)
+        },
+        animationSpec = animSpec,
+        label = "tonalBottomBar"
+    )
+    val bottomSegmentIdleFill by animateColorAsState(
+        targetValue = if (hasSongColor) {
+            lerp(songDominantColor, Color.White, 0.10f).copy(alpha = 0.26f)
+        } else {
+            Color.White.copy(alpha = 0.12f)
+        },
+        animationSpec = animSpec,
+        label = "tonalSegIdle"
+    )
+    val bottomSegmentActiveFill by animateColorAsState(
+        targetValue = if (hasSongColor) {
+            lerp(songDominantColor, Color.White, 0.26f).copy(alpha = 0.62f)
+        } else {
+            Color.White.copy(alpha = 0.24f)
+        },
+        animationSpec = animSpec,
+        label = "tonalSegActive"
+    )
+    val actionButtonTonalFill by animateColorAsState(
+        targetValue = if (hasSongColor) {
+            lerp(songDominantColor, Color.White, 0.14f).copy(alpha = 0.34f)
+        } else {
+            Color.White.copy(alpha = 0.14f)
+        },
+        animationSpec = animSpec,
+        label = "tonalActionBtn"
+    )
+
+    return DefaultPlayerTonalPalette(
+        playPauseTonalFill = playPauseTonalFill,
+        skipTonalFill = skipTonalFill,
+        bottomBarContainerFill = bottomBarContainerFill,
+        bottomSegmentIdleFill = bottomSegmentIdleFill,
+        bottomSegmentActiveFill = bottomSegmentActiveFill,
+        actionButtonTonalFill = actionButtonTonalFill,
+    )
+}
+
+private fun Modifier.defaultPlayerSurface(
+    backdrop: Backdrop,
+    liquidGlassEnabled: Boolean,
+    shape: CornerBasedShape,
+    tonalFill: Color,
+    isIconButton: Boolean = false,
+    lensHeight: Dp = if (isIconButton) Glass.TopButtonLensHeight else Glass.LensHeight,
+    lensAmount: Dp = if (isIconButton) Glass.TopButtonLensAmount else Glass.LensAmount,
+): Modifier = if (liquidGlassEnabled) {
+    if (isIconButton) {
+        this.liquidGlassIconButton(
+            backdrop = backdrop,
+            enabled = true,
+            isDark = true,
+            lensHeight = lensHeight,
+            lensAmount = lensAmount,
+        )
+    } else {
+        this.liquidGlassPill(
+            backdrop = backdrop,
+            enabled = true,
+            isDark = true,
+            shape = shape,
+            lensHeight = lensHeight,
+            lensAmount = lensAmount,
+        )
+    }
+} else {
+    this.background(tonalFill, shape)
+}
+
 /**
  * Meowsic AnimatedPlaybackControls: presentation/components/player/AnimatedPlaybackControls.kt
  */
 @Composable
 private fun MeowsicAnimatedPlaybackControls(
     isPlaying: Boolean,
-    palette: LiquidGlassTokens.AmbientPalette,
+    tonalPalette: DefaultPlayerTonalPalette,
     liquidGlassEnabled: Boolean,
     playerBackdrop: Backdrop,
     onPrevious: () -> Unit,
@@ -1005,10 +1138,12 @@ private fun MeowsicAnimatedPlaybackControls(
             modifier = Modifier
                 .weight(prevWeight)
                 .fillMaxHeight()
-                .liquidGlassIconButton(
+                .defaultPlayerSurface(
                     backdrop = playerBackdrop,
-                    enabled = liquidGlassEnabled,
-                    isDark = true,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    shape = CircleShape,
+                    tonalFill = tonalPalette.skipTonalFill,
+                    isIconButton = true,
                     lensHeight = 10.dp,
                     lensAmount = 20.dp,
                 )
@@ -1034,11 +1169,11 @@ private fun MeowsicAnimatedPlaybackControls(
             modifier = Modifier
                 .weight(playWeight)
                 .fillMaxHeight()
-                .liquidGlassPill(
+                .defaultPlayerSurface(
                     backdrop = playerBackdrop,
-                    enabled = liquidGlassEnabled,
-                    isDark = true,
+                    liquidGlassEnabled = liquidGlassEnabled,
                     shape = playShape,
+                    tonalFill = tonalPalette.playPauseTonalFill,
                     lensHeight = 10.dp,
                     lensAmount = 20.dp,
                 )
@@ -1069,10 +1204,12 @@ private fun MeowsicAnimatedPlaybackControls(
             modifier = Modifier
                 .weight(nextWeight)
                 .fillMaxHeight()
-                .liquidGlassIconButton(
+                .defaultPlayerSurface(
                     backdrop = playerBackdrop,
-                    enabled = liquidGlassEnabled,
-                    isDark = true,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    shape = CircleShape,
+                    tonalFill = tonalPalette.skipTonalFill,
+                    isIconButton = true,
                     lensHeight = 10.dp,
                     lensAmount = 20.dp,
                 )
@@ -1102,7 +1239,7 @@ private fun MeowsicBottomToggleRow(
     isShuffleEnabled: Boolean,
     repeatMode: RepeatMode,
     isFavorite: Boolean,
-    palette: LiquidGlassTokens.AmbientPalette,
+    tonalPalette: DefaultPlayerTonalPalette,
     liquidGlassEnabled: Boolean,
     playerBackdrop: Backdrop,
     onShuffleToggle: () -> Unit,
@@ -1113,30 +1250,31 @@ private fun MeowsicBottomToggleRow(
     val isRepeatActive = repeatMode != RepeatMode.OFF
 
     val pillShape = RoundedCornerShape(percent = 50)
-    val selectedSegColor = Glass.CapsuleFill
-    val unselectedSegColor = Color.Transparent
+    val selectedSegColor = if (liquidGlassEnabled) Glass.CapsuleFill else tonalPalette.bottomSegmentActiveFill
+    val unselectedSegColor = if (liquidGlassEnabled) Color.Transparent else tonalPalette.bottomSegmentIdleFill
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(58.dp)
-            .liquidGlassPill(
+            .defaultPlayerSurface(
                 backdrop = playerBackdrop,
-                enabled = liquidGlassEnabled,
-                isDark = true,
+                liquidGlassEnabled = liquidGlassEnabled,
                 shape = pillShape,
+                tonalFill = tonalPalette.bottomBarContainerFill,
             )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (liquidGlassEnabled) 4.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             MeowsicConcentricToggleSegment(
                 modifier = Modifier.weight(1f),
                 selected = isShuffleEnabled,
+                showSelectionRim = liquidGlassEnabled,
                 shape = pillShape,
                 selectedContainerColor = selectedSegColor,
                 unselectedContainerColor = unselectedSegColor,
@@ -1145,10 +1283,15 @@ private fun MeowsicBottomToggleRow(
                     onShuffleToggle()
                 }
             ) {
+                val shuffleTint = when {
+                    isShuffleEnabled -> Color.White
+                    !liquidGlassEnabled -> Color.White.copy(alpha = 0.85f)
+                    else -> Color.White.copy(alpha = 0.78f)
+                }
                 Icon(
                     imageVector = Icons.Rounded.Shuffle,
                     contentDescription = "Shuffle",
-                    tint = if (isShuffleEnabled) Color.White else Color.White.copy(alpha = 0.78f),
+                    tint = shuffleTint,
                     modifier = Modifier.size(23.dp)
                 )
             }
@@ -1156,6 +1299,7 @@ private fun MeowsicBottomToggleRow(
             MeowsicConcentricToggleSegment(
                 modifier = Modifier.weight(1f),
                 selected = isRepeatActive,
+                showSelectionRim = liquidGlassEnabled,
                 shape = pillShape,
                 selectedContainerColor = selectedSegColor,
                 unselectedContainerColor = unselectedSegColor,
@@ -1168,10 +1312,15 @@ private fun MeowsicBottomToggleRow(
                     RepeatMode.ONE -> Icons.Rounded.RepeatOne
                     else -> Icons.Rounded.Repeat
                 }
+                val repeatTint = when {
+                    isRepeatActive -> Color.White
+                    !liquidGlassEnabled -> Color.White.copy(alpha = 0.85f)
+                    else -> Color.White.copy(alpha = 0.78f)
+                }
                 Icon(
                     imageVector = repeatIcon,
                     contentDescription = "Repeat",
-                    tint = if (isRepeatActive) Color.White else Color.White.copy(alpha = 0.78f),
+                    tint = repeatTint,
                     modifier = Modifier.size(23.dp)
                 )
             }
@@ -1179,6 +1328,7 @@ private fun MeowsicBottomToggleRow(
             MeowsicConcentricToggleSegment(
                 modifier = Modifier.weight(1f),
                 selected = isFavorite,
+                showSelectionRim = liquidGlassEnabled,
                 shape = pillShape,
                 selectedContainerColor = selectedSegColor,
                 unselectedContainerColor = unselectedSegColor,
@@ -1187,9 +1337,11 @@ private fun MeowsicBottomToggleRow(
                     onFavoriteToggle()
                 }
             ) {
+                val starTint = if (isFavorite || liquidGlassEnabled) Color.White else Color.White.copy(alpha = 0.85f)
                 MeowsicFavouriteStarIcon(
                     isFavourite = isFavorite,
-                    size = 23.dp
+                    size = 23.dp,
+                    tint = starTint
                 )
             }
         }
@@ -1199,6 +1351,7 @@ private fun MeowsicBottomToggleRow(
 @Composable
 private fun MeowsicConcentricToggleSegment(
     selected: Boolean,
+    showSelectionRim: Boolean,
     shape: RoundedCornerShape,
     selectedContainerColor: Color,
     unselectedContainerColor: Color,
@@ -1217,7 +1370,7 @@ private fun MeowsicConcentricToggleSegment(
             .clip(shape)
             .background(bgColor)
             .then(
-                if (selected) {
+                if (selected && showSelectionRim) {
                     Modifier.rim(shape, isDark = true)
                 } else Modifier
             )

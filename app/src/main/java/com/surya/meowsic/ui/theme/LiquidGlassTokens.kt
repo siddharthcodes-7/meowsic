@@ -22,7 +22,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
@@ -102,7 +102,7 @@ object LiquidGlassTokens {
             }
             val extracted = withContext(Dispatchers.IO) {
                 runCatching {
-                    val loader = ImageLoader(context)
+                    val loader = context.imageLoader
                     val request = ImageRequest.Builder(context)
                         .data(thumbnailUrl)
                         .size(64, 64)

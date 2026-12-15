@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -80,7 +82,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel = viewModel(),
-    libraryViewModel: LibraryViewModel = viewModel()
+    libraryViewModel: LibraryViewModel = viewModel(),
+    idleListState: LazyListState = rememberLazyListState()
 ) {
     val query by viewModel.searchQuery.collectAsState()
     val results by viewModel.searchResults.collectAsState()
@@ -103,6 +106,8 @@ fun SearchScreen(
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     val categoryRows = remember(browseCategories) { browseCategories.chunked(2) }
+    val typingListState = rememberLazyListState()
+    val resultsListState = rememberLazyListState()
     val showTypingOverlay = query.isNotBlank() && !isSearching && (textSuggestions.isNotEmpty() || liveSongs.isNotEmpty())
     val listTopPadding = statusBarTop + 74.dp
     val listBottomPadding by animateDpAsState(
@@ -138,11 +143,12 @@ fun SearchScreen(
                 query.isBlank() -> {
                     // Idle State: Recents + 2-Column Browse Categories Grid
                     LazyColumn(
+                        state = idleListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding)
                     ) {
                         if (recentSearchSongs.isNotEmpty()) {
-                            item(key = "recents_header") {
+                            item(key = "recents_header", contentType = "section_header") {
                                 Text(
                                     text = "Recents",
                                     color = colorScheme.onBackground,
@@ -152,7 +158,7 @@ fun SearchScreen(
                                 )
                             }
 
-                            items(recentSearchSongs, key = { "recent_${it.id}" }) { song ->
+                            items(recentSearchSongs, key = { "recent_${it.id}" }, contentType = { "recent_song" }) { song ->
                                 RecentSearchSongRow(
                                     song = song,
                                     isCurrentSong = currentSong?.id == song.id,
@@ -184,7 +190,8 @@ fun SearchScreen(
 
                         items(
                             items = categoryRows,
-                            key = { pair -> pair.joinToString("_") { it.id } }
+                            key = { pair -> pair.joinToString("_") { it.id } },
+                            contentType = { "category_row" }
                         ) { pair ->
                             Row(
                                 modifier = Modifier
@@ -213,10 +220,11 @@ fun SearchScreen(
                 showTypingOverlay -> {
                     // Typing State: "Search $query" + 3-4 Autocomplete Suggestions + Live Playable Songs Underneath
                     LazyColumn(
+                        state = typingListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding)
                     ) {
-                        item(key = "search_query_row") {
+                        item(key = "search_query_row", contentType = "search_query_row") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -246,7 +254,7 @@ fun SearchScreen(
                             }
                         }
 
-                        items(textSuggestions, key = { "text_sug_$it" }) { suggestion ->
+                        items(textSuggestions, key = { "text_sug_$it" }, contentType = { "text_suggestion" }) { suggestion ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -290,7 +298,7 @@ fun SearchScreen(
                             }
                         }
 
-                        items(liveSongs, key = { "live_song_${it.id}" }) { song ->
+                        items(liveSongs, key = { "live_song_${it.id}" }, contentType = { "live_song" }) { song ->
                             val isCurrent = currentSong?.id == song.id
                             val isLiked = likedIds.contains(song.id)
                             DirectSongSuggestionRow(
@@ -312,10 +320,11 @@ fun SearchScreen(
                 results.isNotEmpty() -> {
                     // Submitted Search / Selected Browse Category Playable Tracks
                     LazyColumn(
+                        state = resultsListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = listTopPadding, bottom = listBottomPadding)
                     ) {
-                        items(results, key = { "result_${it.id}" }) { song ->
+                        items(results, key = { "result_${it.id}" }, contentType = { "search_result" }) { song ->
                             val isCurrent = currentSong?.id == song.id
                             val isLiked = likedIds.contains(song.id)
                             DirectSongSuggestionRow(

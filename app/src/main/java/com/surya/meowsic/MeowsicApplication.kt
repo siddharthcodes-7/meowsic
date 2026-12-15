@@ -6,9 +6,12 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import coil.size.Precision
 import com.surya.meowsic.data.recommendation.MeowsicFeedQualityFilter
 import com.surya.meowsic.data.recommendation.MeowsicRecommendationEngine
 import com.surya.meowsic.data.stream.YouTubeStreamResolver
+import com.surya.meowsic.data.update.MeowsicUpdateCheckWorker
+import com.surya.meowsic.data.update.MeowsicUpdateNotifier
 import okhttp3.OkHttpClient
 
 class MeowsicApplication : Application(), ImageLoaderFactory {
@@ -18,6 +21,10 @@ class MeowsicApplication : Application(), ImageLoaderFactory {
         MeowsicFeedQualityFilter.init(this)
         MeowsicRecommendationEngine.init(this)
         YouTubeStreamResolver.initialize()
+        runCatching {
+            MeowsicUpdateNotifier.ensureChannel(applicationContext)
+            MeowsicUpdateCheckWorker.schedulePeriodicCheck(applicationContext)
+        }
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -44,11 +51,13 @@ class MeowsicApplication : Application(), ImageLoaderFactory {
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(cacheDir.resolve("meowsic_artwork_disk_cache"))
-                    .maxSizeBytes(250L * 1024L * 1024L) // 250 MB persistent artwork cache
+                    .directory(cacheDir.resolve("meowsic_image_cache"))
+                    .maxSizeBytes(150L * 1024L * 1024L) // 150 MB persistent disk image cache
                     .build()
             }
-            .crossfade(true)
+            .precision(Precision.INEXACT)
+            .allowHardware(true)
+            .crossfade(140)
             .respectCacheHeaders(false)
             .build()
     }
