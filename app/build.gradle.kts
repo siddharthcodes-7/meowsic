@@ -49,6 +49,7 @@ ksp {
 }
 
 dependencies {
+    implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
     implementation("io.coil-kt:coil-compose:2.6.0")
 
@@ -61,6 +62,7 @@ dependencies {
 
     // ExoPlayer / Media3
     implementation("androidx.media3:media3-exoplayer:1.3.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
     implementation("androidx.media3:media3-session:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")
     implementation("androidx.compose.material:material-icons-extended")
@@ -70,6 +72,10 @@ dependencies {
 
     // Background periodic OTA checks
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+
+    // Direct Canvas / Artwork HTTP client & Android coroutines
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Room Database
     implementation(libs.androidx.room.runtime)
@@ -89,6 +95,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20250517")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
