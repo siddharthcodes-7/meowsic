@@ -11,17 +11,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
 import com.surya.meowsic.ui.theme.BarSize
 import com.surya.meowsic.ui.theme.Glass
@@ -48,7 +45,7 @@ fun GlassNavBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = BarSize.NavHeight,
-    contentPadding: Dp = BarSize.NavInset,
+    contentPadding: Dp = 5.dp,
     showLabels: Boolean = true,
     thumbState: TabThumbState? = null,
     onTouchDown: ((Int) -> Unit)? = null,
@@ -58,7 +55,12 @@ fun GlassNavBar(
     val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
 
     val contentInk = if (isDark) MeowsicNavTokens.TextPrimary else MeowsicNavTokens.LightTextPrimary
-    val accentColor = if (isMonochrome) contentInk else MeowsicNavTokens.AppleRed
+    val accentColor = when {
+        isMonochrome -> contentInk
+        isDark -> Color(0xFFFF3B57)
+        else -> MeowsicNavTokens.AppleRed
+    }
+    val inactiveColor = if (isDark) Color.White.copy(alpha = 0.88f) else contentInk.copy(alpha = 0.78f)
     val containerColor = Glass.scrimFor(isDark = isDark)
     val indicatorColor = if (isDark) TabMotion.IdleFill else Glass.capsuleFill(isDark = false)
 
@@ -66,47 +68,19 @@ fun GlassNavBar(
         selectedTabIndex = { selectedIndex },
         onTabSelected = onSelect,
         backdrop = backdrop,
-        tabsCount = items.size,
+        items = items,
         modifier = modifier,
         height = height,
         contentPadding = contentPadding,
+        showLabels = showLabels,
         accentColor = accentColor,
+        inactiveColor = inactiveColor,
         containerColor = containerColor,
         indicatorColor = indicatorColor,
         isDark = isDark,
         liquidGlassEnabled = liquidGlassEnabled,
-        thumbState = thumbState,
         onTouchDown = onTouchDown,
-    ) {
-        items.forEachIndexed { i, item ->
-            val isSelected = selectedIndex == i
-            LiquidBottomTab(
-                onClick = { onSelect(i) },
-                isSelected = isSelected
-            ) {
-                Icon(
-                    imageVector = if (isSelected) item.icon else item.unselectedIcon,
-                    contentDescription = if (showLabels) null else item.label,
-                    tint = contentInk,
-                    modifier = Modifier.size(BarSize.IconSize)
-                )
-                if (showLabels) {
-                    val labelColor = if (isDark && !isSelected) {
-                        contentInk.copy(alpha = 0.88f / TabMotion.IdleTabAlphaDark)
-                    } else {
-                        contentInk
-                    }
-                    Text(
-                        text = item.label,
-                        color = labelColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
+    )
 }
 
 @Composable
@@ -125,7 +99,11 @@ internal fun DetachedSearchGlassNavRow(
     val isMonochrome = LocalMeowsicMonochromeTheme.current
     val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
     val contentInk = if (isDark) MeowsicNavTokens.TextPrimary else MeowsicNavTokens.LightTextPrimary
-    val accentColor = if (isMonochrome) contentInk else MeowsicNavTokens.AppleRed
+    val accentColor = when {
+        isMonochrome -> contentInk
+        isDark -> Color(0xFFFF3B57)
+        else -> MeowsicNavTokens.AppleRed
+    }
 
     val pillItems = if (items.size >= 3) listOf(items[0], items[2]) else items
     val pillSelectedIndex = if (selectedTab == 2 && pillItems.size > 1) 1 else 0

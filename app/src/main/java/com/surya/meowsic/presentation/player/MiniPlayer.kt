@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -50,8 +51,11 @@ import com.surya.meowsic.ui.glass.liquidInteractivePress
 import com.surya.meowsic.ui.theme.BarSize
 import com.surya.meowsic.ui.theme.Glass
 import com.surya.meowsic.ui.theme.LocalMeowsicDarkTheme
+import com.surya.meowsic.ui.theme.LocalMeowsicGlassVariant
+import com.surya.meowsic.ui.theme.MeowsicGlassVariant
 import com.surya.meowsic.ui.theme.MeowsicNavTokens
 import com.surya.meowsic.ui.theme.liquidGlassPill
+import com.surya.meowsic.ui.theme.rememberMeowsicGlassLuminance
 import com.surya.meowsic.ui.theme.trailingFade
 
 /**
@@ -74,6 +78,14 @@ fun MiniPlayer(
     val haptic = LocalHapticFeedback.current
     val isDark = LocalMeowsicDarkTheme.current
     val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
+    val glassVariant = LocalMeowsicGlassVariant.current
+    val useFrostedLuminance =
+        liquidGlassEnabled && glassVariant == MeowsicGlassVariant.FROSTED && Glass.supportsBlur
+    val frostLayer = rememberGraphicsLayer()
+    val frostLuminance = rememberMeowsicGlassLuminance(
+        source = frostLayer,
+        enabled = useFrostedLuminance
+    )
 
     val isPreparingPlayback = isResolving || isBuffering
     val controlsEnabled = !isResolving
@@ -97,6 +109,8 @@ fun MiniPlayer(
                 scrim = Glass.miniPlayerScrim(isDark = isDark),
                 lensHeight = Glass.LensHeight,
                 lensAmount = Glass.LensAmount,
+                frostedLayer = if (useFrostedLuminance) frostLayer else null,
+                frostedLuminance = { frostLuminance.value },
             )
             .liquidInteractivePress(enabled = liquidGlassEnabled)
             .clip(pillShape)
