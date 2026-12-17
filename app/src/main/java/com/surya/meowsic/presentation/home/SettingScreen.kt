@@ -1,7 +1,12 @@
 package com.surya.meowsic.presentation.home
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -41,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -66,7 +72,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +84,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -100,11 +109,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.surya.meowsic.BuildConfig
+import com.surya.meowsic.MeowsicHomeChromeBridge
 import com.surya.meowsic.data.audio.MeowsicEqPresets
 import com.surya.meowsic.data.audio.MeowsicEqualizerEngine
+import com.surya.meowsic.data.canvas.SpotifyAuthStore
 import com.surya.meowsic.data.import.SpotifyImportProgress
 import com.surya.meowsic.data.import.SpotifyPlaylistImporter
 import com.surya.meowsic.data.import.YouTubeImportProgress
@@ -128,7 +142,9 @@ import com.surya.meowsic.presentation.settings.MeowsicEqualizerScreen
 import com.surya.meowsic.presentation.settings.MeowsicThemeAndColoursScreen
 import com.surya.meowsic.ui.glass.GlassDebugScreen
 import com.surya.meowsic.ui.glass.MeowsicGlassPreferences
+import com.surya.meowsic.ui.screens.MeowsicSpotifyLoginScreen
 import com.surya.meowsic.ui.theme.LocalMeowsicDarkTheme
+import com.surya.meowsic.ui.theme.MeowsicGlassVariant
 import com.surya.meowsic.ui.theme.MeowsicNavTokens
 import com.surya.meowsic.ui.theme.MeowsicThemeManager
 import com.surya.meowsic.ui.theme.barsBottomPadding
@@ -276,6 +292,7 @@ fun MeowsicSettingGroup(
 fun MeowsicSettingItem(
     title: String,
     subtitle: String,
+    enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     switch: Pair<Boolean, (Boolean) -> Unit>? = null
 ) {
@@ -294,7 +311,8 @@ fun MeowsicSettingItem(
                     strokeWidth = SettingDividerThickness.toPx()
                 )
             }
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .then(if (onClick != null && enabled) Modifier.clickable { onClick() } else Modifier)
+            .alpha(if (enabled) 1f else 0.48f)
     ) {
         Row(
             modifier = Modifier
@@ -323,7 +341,8 @@ fun MeowsicSettingItem(
                 Switch(
                     modifier = Modifier.wrapContentWidth(),
                     checked = switch.first,
-                    onCheckedChange = { switch.second(it) }
+                    enabled = enabled,
+                    onCheckedChange = { if (enabled) switch.second(it) }
                 )
             }
         }
@@ -333,12 +352,14 @@ fun MeowsicSettingItem(
 @Composable
 fun MeowsicSettingScreen(
     searchViewModel: SearchViewModel = viewModel(),
+    homeChrome: MeowsicHomeChromeBridge? = null,
     onBack: () -> Unit
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val currentSong by searchViewModel.currentSong.collectAsState()
     val sleepTimerState by searchViewModel.sleepTimerState.collectAsState()
     val liquidGlassEnabled by MeowsicGlassPreferences.enabled.collectAsState()
+    val glassVariant by MeowsicGlassPreferences.glassVariant.collectAsState()
     val currentSliderStyle by MeowsicSliderPreferences.style.collectAsState()
     val simpleUiEnabled by MeowsicSimpleUiPreferences.enabled.collectAsState()
     val simpleUiVariant by MeowsicSimpleUiPreferences.variant.collectAsState()
@@ -350,6 +371,7 @@ fun MeowsicSettingScreen(
 
     var showSliderStyleDialog by rememberSaveable { mutableStateOf(false) }
     var showDownloadQualityDialog by rememberSaveable { mutableStateOf(false) }
+    var showSpotifyLogoutDialog by rememberSaveable { mutableStateOf(false) }
     var activeSubScreen by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -357,10 +379,23 @@ fun MeowsicSettingScreen(
     var manualRemoteCheck by remember { mutableStateOf<MeowsicRemoteCheckResult?>(null) }
 
     val context = LocalContext.current
+    val spotifyAuthStore = remember(context) { SpotifyAuthStore(context) }
+    val isSpotifyLoggedIn by spotifyAuthStore.isLoggedIn.collectAsState()
+    val isCanvasEnabled by spotifyAuthStore.canvasEnabled.collectAsState()
+    val isAnimatedArtworkEnabled by spotifyAuthStore.animatedArtworkEnabled.collectAsState()
     val haptic = LocalHapticFeedback.current
     val colorScheme = MaterialTheme.colorScheme
     val isDark = LocalMeowsicDarkTheme.current
     val screenBackdrop = rememberLayerBackdrop()
+
+    SideEffect {
+        homeChrome?.currentRoute = activeSubScreen
+    }
+    DisposableEffect(homeChrome) {
+        onDispose {
+            homeChrome?.currentRoute = null
+        }
+    }
 
     LaunchedEffect(Unit) {
         MeowsicSliderPreferences.init(context)
@@ -377,6 +412,16 @@ fun MeowsicSettingScreen(
         }
         "theme_colours" -> {
             MeowsicThemeAndColoursScreen(onBack = { activeSubScreen = null })
+            return
+        }
+        "spotify_login" -> {
+            MeowsicSpotifyLoginScreen(
+                onLoginSuccess = { cookie ->
+                    spotifyAuthStore.saveSpDc(cookie)
+                    activeSubScreen = null
+                },
+                onBack = { activeSubScreen = null }
+            )
             return
         }
         "glass_debug" -> {
@@ -514,6 +559,52 @@ fun MeowsicSettingScreen(
             }
 
             item {
+                MeowsicSettingGroup(title = "Spotify") {
+                    MeowsicSettingItem(
+                        title = if (isSpotifyLoggedIn) "Log out of Spotify" else "Log in to Spotify",
+                        subtitle = if (isSpotifyLoggedIn) {
+                            "Connected • Tap to disconnect Spotify"
+                        } else {
+                            "Log in for Spotify Canvas and more"
+                        },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (isSpotifyLoggedIn) {
+                                showSpotifyLogoutDialog = true
+                            } else {
+                                activeSubScreen = "spotify_login"
+                            }
+                        }
+                    )
+                    MeowsicSettingItem(
+                        title = "Enable Canvas",
+                        subtitle = "Show looping Spotify Canvas videos in Now Playing. No account needed.",
+                        enabled = true,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            spotifyAuthStore.setCanvasEnabled(!isCanvasEnabled)
+                        },
+                        switch = isCanvasEnabled to { checked ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            spotifyAuthStore.setCanvasEnabled(checked)
+                        }
+                    )
+                    MeowsicSettingItem(
+                        title = "Animated Artwork",
+                        subtitle = "Play the album's animated cover instead of a Canvas. No account needed. Albums without one keep the still cover.",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            spotifyAuthStore.setAnimatedArtworkEnabled(!isAnimatedArtworkEnabled)
+                        },
+                        switch = isAnimatedArtworkEnabled to { checked ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            spotifyAuthStore.setAnimatedArtworkEnabled(checked)
+                        }
+                    )
+                }
+            }
+
+            item {
                 MeowsicSettingGroup(title = "Audio & Downloads") {
                     val activePresetLabel = eqState.activeAutoEqName
                         ?: MeowsicEqPresets.ALL.firstOrNull { it.id == eqState.activePresetId }?.label
@@ -543,11 +634,21 @@ fun MeowsicSettingScreen(
 
             item {
                 Spacer(modifier = Modifier.height(12.dp))
+                BackgroundPlaybackBatteryCard()
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(12.dp))
                 LiquidGlassAppearanceCard(
                     enabled = liquidGlassEnabled,
+                    selectedVariant = glassVariant,
                     onToggle = { newValue ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         MeowsicGlassPreferences.setEnabled(context, newValue)
+                    },
+                    onSelectVariant = { variant ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        MeowsicGlassPreferences.setGlassVariant(context, variant)
                     }
                 )
             }
@@ -666,6 +767,43 @@ fun MeowsicSettingScreen(
             )
         }
 
+        if (showSpotifyLogoutDialog) {
+            AlertDialog(
+                onDismissRequest = { showSpotifyLogoutDialog = false },
+                containerColor = colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(24.dp),
+                title = {
+                    Text(
+                        text = "Log out of Spotify?",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = "This removes your saved Spotify session cookie.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            spotifyAuthStore.logout()
+                            showSpotifyLogoutDialog = false
+                        }
+                    ) {
+                        Text("Log out", color = MeowsicNavTokens.AppleRed, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSpotifyLogoutDialog = false }) {
+                        Text("Cancel", color = colorScheme.onSurfaceVariant)
+                    }
+                }
+            )
+        }
+
         when {
             manualRemoteCheck?.update != null -> {
                 MeowsicUpdateDialog(
@@ -741,30 +879,314 @@ fun MeowsicDownloadQualityDialog(
 }
 
 @Composable
+private fun BackgroundPlaybackBatteryCard(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
+    val colorScheme = MaterialTheme.colorScheme
+
+    fun queryUnrestricted(): Boolean {
+        val pm = context.getSystemService(PowerManager::class.java)
+        return pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }
+
+    var isUnrestricted by remember(context) { mutableStateOf(queryUnrestricted()) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isUnrestricted = queryUnrestricted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val openBatterySettings = {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            }
+    }
+
+    val activeGreen = Color(0xFF30D158)
+    val accentCrimson = Color(0xFFFA243C)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(enabled = !isUnrestricted) { openBatterySettings() },
+        shape = RoundedCornerShape(24.dp),
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isUnrestricted) {
+                activeGreen.copy(alpha = 0.35f)
+            } else {
+                colorScheme.outlineVariant.copy(alpha = 0.45f)
+            }
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier.size(44.dp),
+                shape = CircleShape,
+                color = if (isUnrestricted) {
+                    activeGreen.copy(alpha = 0.16f)
+                } else {
+                    colorScheme.surfaceContainerHigh
+                }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.BatteryChargingFull,
+                        contentDescription = "Background playback",
+                        tint = if (isUnrestricted) activeGreen else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Background playback",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    ),
+                    color = colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = if (isUnrestricted) {
+                        "Unrestricted · Plays continuously when screen is off"
+                    } else {
+                        "Battery optimization active · Tap to allow unrestricted playback"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            if (isUnrestricted) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(activeGreen)
+                )
+            } else {
+                Surface(
+                    onClick = { openBatterySettings() },
+                    shape = CircleShape,
+                    color = accentCrimson
+                ) {
+                    Text(
+                        text = "Allow",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LiquidGlassAppearanceCard(
     enabled: Boolean,
+    selectedVariant: MeowsicGlassVariant,
     onToggle: (Boolean) -> Unit,
+    onSelectVariant: (MeowsicGlassVariant) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val subtitle = remember {
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
-                "Real-time GPU glass refraction across bars, player & buttons"
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                "Hardware frosted glass across bars, player & buttons"
-            else ->
-                "Translucent glass surfaces (full refraction requires Android 13+)"
+    val subtitle = remember(enabled, selectedVariant) {
+        if (enabled) {
+            "${selectedVariant.label} • ${selectedVariant.subtitle}"
+        } else {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                    "Real-time GPU glass refraction across bars, player & buttons"
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    "Hardware frosted glass across bars, player & buttons"
+                else ->
+                    "Translucent glass surfaces (full refraction requires Android 13+)"
+            }
         }
     }
 
-    SettingsToggleCard(
-        title = "Liquid Glass",
-        subtitle = subtitle,
-        icon = Icons.Rounded.AutoAwesome,
-        enabled = enabled,
-        onToggle = onToggle,
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
         modifier = modifier
-    )
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp)),
+        shape = RoundedCornerShape(24.dp),
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggle(!enabled) }
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    shape = CircleShape,
+                    color = if (enabled) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "Liquid Glass",
+                            tint = if (enabled) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Liquid Glass",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        ),
+                        color = colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggle
+                )
+            }
+
+            AnimatedVisibility(
+                visible = enabled,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.5.dp)
+                            .background(colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MeowsicGlassVariant.entries.forEach { variant ->
+                            val isSelected = selectedVariant == variant
+                            Surface(
+                                onClick = { onSelectVariant(variant) },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isSelected) {
+                                        colorScheme.primary
+                                    } else {
+                                        colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    }
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = variant.label,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            ),
+                                            color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = variant.subtitle,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSelected) colorScheme.primary else Color.Transparent,
+                                        border = if (isSelected) {
+                                            null
+                                        } else {
+                                            BorderStroke(1.5.dp, colorScheme.outlineVariant.copy(alpha = 0.7f))
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    ) {
+                                        if (isSelected) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = colorScheme.onPrimary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -809,7 +1231,7 @@ private fun SimpleUiThemeCard(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Palette,
-                            contentDescription = "Simple UI theme",
+                            contentDescription = "UI theme",
                             tint = if (enabled) colorScheme.primary else colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp)
                         )
@@ -820,7 +1242,7 @@ private fun SimpleUiThemeCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Simple UI theme",
+                        text = "UI theme",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp

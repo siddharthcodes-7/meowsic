@@ -1,30 +1,44 @@
 package com.surya.meowsic.presentation.together
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,29 +46,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.QrCode
-import androidx.compose.material.icons.rounded.RadioButtonChecked
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -63,11 +76,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -84,20 +95,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -112,14 +130,33 @@ import com.surya.meowsic.data.together.TogetherConnectionState
 import com.surya.meowsic.data.together.TogetherUiState
 import com.surya.meowsic.data.together.UserInfo
 import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
-import com.surya.meowsic.ui.theme.LocalMeowsicDarkTheme
 import com.surya.meowsic.ui.theme.liquidGlassIconButton
 import com.surya.meowsic.ui.theme.liquidGlassPill
+import kotlinx.coroutines.delay
+
+private val TogetherCanvas = Color(0xFF000000)
+private val TogetherCrimson = Color(0xFFFA243C)
+private val TogetherEmerald = Color(0xFF30D158)
+private val TogetherAmber = Color(0xFFFF9F0A)
+private val TogetherDestructive = Color(0xFFFF453A)
+private val TogetherDestructiveFill = Color(0xFFFF3B30).copy(alpha = 0.16f)
+private val TogetherGlassFill = Color(0xFF141416).copy(alpha = 0.78f)
+private val TogetherInnerPillFill = Color.White.copy(alpha = 0.08f)
+private val TogetherSheetBg = Color(0xFF121214)
+private val TogetherHairline = Color.White.copy(alpha = 0.08f)
+private val TogetherMutedText = Color.White.copy(alpha = 0.62f)
+private val TogetherMicroLabel = Color.White.copy(alpha = 0.45f)
+
+private val TogetherTopLitBorderBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f))
+)
+
+internal fun formatTogetherRoomCode(code: String): String =
+    code.chunked(4).joinToString("  ·  ")
 
 /**
- * Clean, minimal, high-contrast Play Together / Listen Together screen:
- * Inspired by Nothing-style monochrome translucent cards, auto-connect on open,
- * QR invite matrix on Canvas, participant music controls, and live sync dashboard.
+ * Apple Music / SharePlay-inspired Listen Together screen in pure AMOLED + crimson glass.
+ * All WebSocket, room, approval, blocking, and QR logic remains delegated to MeowsicTogetherEngine.
  */
 @Composable
 fun MeowsicTogetherScreen(
@@ -129,10 +166,15 @@ fun MeowsicTogetherScreen(
     val state by MeowsicTogetherEngine.state.collectAsState()
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
 
-    // Auto-connect immediately on launch
     LaunchedEffect(Unit) {
         MeowsicTogetherEngine.ensureConnected(context)
     }
+
+    val auroraAlpha by animateFloatAsState(
+        targetValue = if (state.inRoom) 0.22f else 0.15f,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "togetherAuroraAlpha"
+    )
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -146,52 +188,303 @@ fun MeowsicTogetherScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .background(TogetherCanvas)
         ) {
-            Column(
+            // Subtle top ambient crimson aurora glow
+            Canvas(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdrop(screenBackdrop)
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 74.dp, bottom = 16.dp)
+                    .fillMaxWidth()
+                    .height(420.dp)
+                    .align(Alignment.TopCenter)
             ) {
-                // Content View Switcher: Live Room Dashboard vs. Lobby
-                if (state.inRoom) {
-                    LiveRoomDashboard(state = state)
-                } else {
-                    TogetherLobby(state = state)
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(TogetherCrimson.copy(alpha = auroraAlpha), Color.Transparent),
+                        center = Offset(size.width * 0.5f, 0f),
+                        radius = size.width * 0.92f
+                    )
+                )
             }
 
-            // Sibling Floating Top Bar
-            TogetherTopBar(
-                state = state,
-                screenBackdrop = screenBackdrop,
-                liquidGlassEnabled = liquidGlassEnabled,
-                onBack = onDismiss,
-                onOpenSettings = { showSettingsSheet = true },
-                onRetryConnect = { MeowsicTogetherEngine.connect() },
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
-            )
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(screenBackdrop)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 20.dp, end = 20.dp, top = 76.dp, bottom = 28.dp)
+                ) {
+                    AnimatedContent(
+                        targetState = state.inRoom,
+                        transitionSpec = {
+                            fadeIn(tween(240, easing = FastOutSlowInEasing))
+                                .togetherWith(fadeOut(tween(160, easing = FastOutSlowInEasing)))
+                        },
+                        label = "togetherRoomSwitch"
+                    ) { inRoom ->
+                        if (inRoom) {
+                            LiveRoomDashboard(state = state)
+                        } else {
+                            TogetherLobby(state = state)
+                        }
+                    }
+                }
 
-            if (showSettingsSheet) {
-                TogetherSettingsBottomSheet(
+                // Sibling Floating Top Bar
+                TogetherTopBar(
                     state = state,
-                    onDismiss = { showSettingsSheet = false }
+                    screenBackdrop = screenBackdrop,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    onBack = onDismiss,
+                    onOpenSettings = { showSettingsSheet = true },
+                    onRetryConnect = { MeowsicTogetherEngine.connect() },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
                 )
+
+                if (showSettingsSheet) {
+                    TogetherSettingsBottomSheet(
+                        state = state,
+                        onDismiss = { showSettingsSheet = false }
+                    )
+                }
             }
         }
     }
 }
 
 // ===========================================================================
-// TOP BAR
+// SHARED GLASS PRIMITIVES & MICRO ANIMATIONS
+// ===========================================================================
+
+@Composable
+private fun TogetherGlassCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 24.dp,
+    borderBrush: Brush = TogetherTopLitBorderBrush,
+    fillColor: Color = TogetherGlassFill,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(fillColor, shape)
+            .border(0.5.dp, borderBrush, shape),
+        content = content
+    )
+}
+
+@Composable
+private fun TogetherMicroLabel(
+    text: String,
+    color: Color = TogetherMicroLabel,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.4.sp
+        ),
+        color = color,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun TogetherSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = TogetherCrimson,
+    checkedBorderColor = Color.Transparent,
+    uncheckedThumbColor = Color.White.copy(alpha = 0.72f),
+    uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+    uncheckedBorderColor = Color.White.copy(alpha = 0.12f)
+)
+
+@Composable
+private fun TogetherCrimsonCta(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.97f else 1f,
+        animationSpec = spring(stiffness = 500f),
+        label = "ctaPressScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (enabled) TogetherCrimson else Color.White.copy(alpha = 0.10f),
+        animationSpec = tween(220),
+        label = "ctaBgColor"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (enabled) Color.White else Color.White.copy(alpha = 0.36f),
+        animationSpec = tween(220),
+        label = "ctaTextColor"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(bgColor, CircleShape)
+            .then(
+                if (!enabled) Modifier.border(0.5.dp, TogetherHairline, CircleShape) else Modifier
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp
+        )
+    }
+}
+
+@Composable
+private fun TogetherMonogramAvatar(
+    name: String,
+    isHostStyle: Boolean = false,
+    size: Dp = 40.dp
+) {
+    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    val gradient = remember(isHostStyle, initial) {
+        if (isHostStyle) {
+            Brush.linearGradient(listOf(Color(0xFFFF375F), TogetherCrimson, Color(0xFFB5122B)))
+        } else {
+            val code = initial.firstOrNull()?.code ?: 0
+            when (code % 3) {
+                0 -> Brush.linearGradient(listOf(Color(0xFF4F46E5), Color(0xFF7C3AED)))
+                1 -> Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF2563EB)))
+                else -> Brush.linearGradient(listOf(Color(0xFFE11D48), Color(0xFFF97316)))
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(gradient, CircleShape)
+            .border(0.5.dp, Color.White.copy(alpha = 0.20f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initial,
+            color = Color.White,
+            fontSize = (size.value * 0.42f).sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun TogetherMiniEqualizer(
+    color: Color = TogetherEmerald,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "miniEq")
+    val bar1 by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(460), RepeatMode.Reverse),
+        label = "eq1"
+    )
+    val bar2 by infinite.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(tween(380), RepeatMode.Reverse),
+        label = "eq2"
+    )
+    val bar3 by infinite.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+        label = "eq3"
+    )
+    Row(
+        modifier = modifier.height(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        listOf(bar1, bar2, bar3).forEach { fraction ->
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .fillMaxHeight(fraction)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TogetherGlassActionPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    active: Boolean = false,
+    accentColor: Color = TogetherCrimson,
+    contentTint: Color = Color.White,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val bgColor = if (active) accentColor.copy(alpha = 0.22f) else TogetherInnerPillFill
+    val borderColor = if (active) accentColor.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f)
+    Row(
+        modifier = modifier
+            .height(42.dp)
+            .clip(shape)
+            .background(bgColor, shape)
+            .border(0.5.dp, borderColor, shape)
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentTint,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = contentTint,
+            maxLines = 1
+        )
+    }
+}
+
+// ===========================================================================
+// TOP FLOATING BAR
 // ===========================================================================
 
 @Composable
@@ -204,33 +497,40 @@ private fun TogetherTopBar(
     onRetryConnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDarkTheme = LocalMeowsicDarkTheme.current
-    val pulseTransition = rememberInfiniteTransition(label = "pulse")
+    val pulseTransition = rememberInfiniteTransition(label = "statusPulse")
     val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.4f,
+        initialValue = 0.45f,
         targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
+        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
+        label = "statusPulseAlpha"
     )
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
+        label = "statusPulseScale"
+    )
 
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Floating 42.dp Liquid Glass Back Button
         Box(
             modifier = Modifier
                 .size(42.dp)
-                .liquidGlassIconButton(
-                    backdrop = screenBackdrop,
-                    enabled = liquidGlassEnabled,
-                    isDark = isDarkTheme,
+                .then(
+                    if (liquidGlassEnabled) {
+                        Modifier.liquidGlassIconButton(
+                            backdrop = screenBackdrop,
+                            enabled = true,
+                            isDark = true,
+                        )
+                    } else {
+                        Modifier
+                            .background(TogetherGlassFill, CircleShape)
+                            .border(0.5.dp, TogetherTopLitBorderBrush, CircleShape)
+                    }
                 )
                 .clip(CircleShape)
                 .clickable(onClick = onBack),
@@ -239,7 +539,7 @@ private fun TogetherTopBar(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "Back",
-                tint = onSurface,
+                tint = Color.White,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -248,85 +548,99 @@ private fun TogetherTopBar(
         Box(
             modifier = Modifier
                 .padding(horizontal = 8.dp)
-                .liquidGlassPill(
-                    backdrop = screenBackdrop,
-                    enabled = liquidGlassEnabled,
-                    isDark = isDarkTheme,
+                .then(
+                    if (liquidGlassEnabled) {
+                        Modifier.liquidGlassPill(
+                            backdrop = screenBackdrop,
+                            enabled = true,
+                            isDark = true,
+                        )
+                    } else {
+                        Modifier
+                            .background(TogetherGlassFill, CircleShape)
+                            .border(0.5.dp, TogetherTopLitBorderBrush, CircleShape)
+                    }
                 )
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (val status = state.connectionState) {
                     is TogetherConnectionState.Connected -> {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
+                                .scale(pulseScale)
                                 .clip(CircleShape)
-                                .background(Color(0xFF4CAF50).copy(alpha = pulseAlpha))
+                                .background(TogetherEmerald.copy(alpha = pulseAlpha))
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = if (status.latencyMs > 0L) "Online · ${status.latencyMs} ms" else "Online",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = onSurface
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
                         )
                     }
                     is TogetherConnectionState.Connecting -> {
-                        val connectingTint = if (isDarkTheme) Color(0xFFFFB74D) else Color(0xFFB26A00)
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
+                                .scale(pulseScale)
                                 .clip(CircleShape)
-                                .background(connectingTint.copy(alpha = pulseAlpha))
+                                .background(TogetherAmber.copy(alpha = pulseAlpha))
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Connecting...",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = onSurface.copy(alpha = 0.85f)
+                            text = "Reconnecting…",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.85f)
                         )
                     }
                     is TogetherConnectionState.Error -> {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.error)
+                                .background(TogetherDestructive)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Offline",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TogetherDestructive
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Retry",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TogetherCrimson,
                             modifier = Modifier.clickable { onRetryConnect() }
                         )
                     }
                     TogetherConnectionState.Disconnected -> {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
-                                .background(onSurfaceVariant)
+                                .background(TogetherMicroLabel)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Offline",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = onSurfaceVariant
+                            fontSize = 12.sp,
+                            color = TogetherMutedText
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Connect",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TogetherCrimson,
                             modifier = Modifier.clickable { onRetryConnect() }
                         )
                     }
@@ -334,14 +648,21 @@ private fun TogetherTopBar(
             }
         }
 
-        // Settings Button
         Box(
             modifier = Modifier
                 .size(42.dp)
-                .liquidGlassIconButton(
-                    backdrop = screenBackdrop,
-                    enabled = liquidGlassEnabled,
-                    isDark = isDarkTheme,
+                .then(
+                    if (liquidGlassEnabled) {
+                        Modifier.liquidGlassIconButton(
+                            backdrop = screenBackdrop,
+                            enabled = true,
+                            isDark = true,
+                        )
+                    } else {
+                        Modifier
+                            .background(TogetherGlassFill, CircleShape)
+                            .border(0.5.dp, TogetherTopLitBorderBrush, CircleShape)
+                    }
                 )
                 .clip(CircleShape)
                 .clickable(onClick = onOpenSettings),
@@ -350,7 +671,7 @@ private fun TogetherTopBar(
             Icon(
                 imageVector = Icons.Rounded.Tune,
                 contentDescription = "Settings",
-                tint = onSurface,
+                tint = Color.White,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -381,119 +702,135 @@ private fun TogetherLobby(state: TogetherUiState) {
     val clipboardManager = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
 
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val cardColor = MaterialTheme.colorScheme.surfaceContainer
-    val borderColor = MaterialTheme.colorScheme.outlineVariant
-
     Column(modifier = Modifier.fillMaxWidth()) {
         // Hero Header
         Text(
             text = "Listen Together",
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = 28.sp,
-                fontWeight = FontWeight.ExtraBold
-            ),
-            color = MaterialTheme.colorScheme.onBackground
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.8).sp,
+            color = Color.White
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = "Stream in perfect sync with friends anywhere in the world.",
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-            color = onSurfaceVariant
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            color = TogetherMutedText
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Your Display Name Card
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = cardColor,
-            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Text(
-                    text = "YOUR DISPLAY NAME",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = displayNameInput,
-                    onValueChange = { raw ->
-                        // Allow deleting all the way to empty "" cleanly — NEVER force a default value mid-typing!
-                        displayNameInput = raw.take(30)
-                    },
-                    placeholder = { Text("Enter your name", color = onSurfaceVariant.copy(alpha = 0.7f)) },
-                    singleLine = true,
-                    shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = borderColor,
-                        focusedTextColor = onSurface,
-                        unfocusedTextColor = onSurface,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Segmented Pill Switcher (Host a Room | Join a Room)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = CircleShape,
-            color = cardColor,
-            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-        ) {
+        // Identity Pill Card (single compact glass card, zero nested borders)
+        TogetherGlassCard(cornerRadius = 22.dp) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(4.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Host Tab Pill
-                Surface(
-                    onClick = { selectedTab = 0 },
-                    shape = CircleShape,
-                    color = if (selectedTab == 0) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Host a Room",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = if (selectedTab == 0) MaterialTheme.colorScheme.onPrimary else onSurfaceVariant
+                TogetherMonogramAvatar(
+                    name = displayNameInput,
+                    isHostStyle = true,
+                    size = 40.dp
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    TogetherMicroLabel("DISPLAY NAME")
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (displayNameInput.isEmpty()) {
+                            Text(
+                                text = "Enter your name",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.35f)
+                            )
+                        }
+                        BasicTextField(
+                            value = displayNameInput,
+                            onValueChange = { raw -> displayNameInput = raw.take(30) },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            cursorBrush = SolidColor(TogetherCrimson),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Edit display name",
+                    tint = Color.White.copy(alpha = 0.38f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
 
-                // Join Tab Pill
-                Surface(
-                    onClick = { selectedTab = 1 },
-                    shape = CircleShape,
-                    color = if (selectedTab == 1) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    modifier = Modifier.weight(1f)
-                ) {
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Animated Sliding Segmented Control (Host a Room | Join a Room)
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .clip(CircleShape)
+                .background(TogetherGlassFill, CircleShape)
+                .border(0.5.dp, TogetherTopLitBorderBrush, CircleShape)
+                .padding(4.dp)
+        ) {
+            val halfWidth = maxWidth / 2f
+            val indicatorOffset by animateDpAsState(
+                targetValue = if (selectedTab == 0) 0.dp else halfWidth,
+                animationSpec = spring(stiffness = 500f),
+                label = "togetherSegSlide"
+            )
+
+            // Sliding crimson-tinted glass active pill
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(halfWidth)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                TogetherCrimson.copy(alpha = 0.92f),
+                                TogetherCrimson.copy(alpha = 0.78f)
+                            )
+                        ),
+                        CircleShape
+                    )
+                    .border(0.5.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                listOf("Host a Room", "Join a Room").forEachIndexed { idx, label ->
+                    val isSelected = selectedTab == idx
                     Box(
-                        modifier = Modifier.padding(vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { selectedTab = idx }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Join a Room",
-                            fontWeight = FontWeight.Bold,
+                            text = label,
                             fontSize = 14.sp,
-                            color = if (selectedTab == 1) MaterialTheme.colorScheme.onPrimary else onSurfaceVariant
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isSelected) Color.White else TogetherMutedText
                         )
                     }
                 }
@@ -502,196 +839,229 @@ private fun TogetherLobby(state: TogetherUiState) {
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Tab Content
-        if (selectedTab == 0) {
-            // HOST CARD
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = cardColor,
-                border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(54.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Groups,
-                                contentDescription = null,
-                                tint = onSurface,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    }
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing))
+                    .togetherWith(fadeOut(tween(150, easing = FastOutSlowInEasing)))
+            },
+            label = "togetherLobbyMode"
+        ) { tab ->
+            if (tab == 0) {
+                // HOST A ROOM CARD (SharePlay concentric pulsing rings)
+                val pulse = rememberInfiniteTransition(label = "sharePlayRings")
+                val ring1Scale by pulse.animateFloat(
+                    initialValue = 1.0f,
+                    targetValue = 1.55f,
+                    animationSpec = infiniteRepeatable(tween(2000, easing = FastOutSlowInEasing), RepeatMode.Restart),
+                    label = "ring1Scale"
+                )
+                val ring1Alpha by pulse.animateFloat(
+                    initialValue = 0.34f,
+                    targetValue = 0f,
+                    animationSpec = infiniteRepeatable(tween(2000, easing = FastOutSlowInEasing), RepeatMode.Restart),
+                    label = "ring1Alpha"
+                )
+                val ring2Scale by pulse.animateFloat(
+                    initialValue = 1.0f,
+                    targetValue = 1.32f,
+                    animationSpec = infiniteRepeatable(tween(2000, delayMillis = 550, easing = FastOutSlowInEasing), RepeatMode.Restart),
+                    label = "ring2Scale"
+                )
+                val ring2Alpha by pulse.animateFloat(
+                    initialValue = 0.28f,
+                    targetValue = 0f,
+                    animationSpec = infiniteRepeatable(tween(2000, delayMillis = 550, easing = FastOutSlowInEasing), RepeatMode.Restart),
+                    label = "ring2Alpha"
+                )
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = "Start a Live Listening Room",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = onSurface
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Everyone hears the same track at the exact same moment. You stay in control of playback.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 18.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            MeowsicTogetherEngine.createRoom(displayNameInput.trim())
-                        },
-                        enabled = displayNameInput.isNotBlank(),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            disabledContainerColor = onSurface.copy(alpha = 0.12f),
-                            disabledContentColor = onSurface.copy(alpha = 0.38f)
-                        ),
+                TogetherGlassCard(cornerRadius = 24.dp) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .padding(horizontal = 24.dp, vertical = 30.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Box(
+                            modifier = Modifier.size(110.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .graphicsLayer {
+                                        scaleX = ring1Scale
+                                        scaleY = ring1Scale
+                                        alpha = ring1Alpha
+                                    }
+                                    .border(1.5.dp, TogetherCrimson, CircleShape)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .graphicsLayer {
+                                        scaleX = ring2Scale
+                                        scaleY = ring2Scale
+                                        alpha = ring2Alpha
+                                    }
+                                    .border(1.5.dp, TogetherCrimson, CircleShape)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(TogetherCrimson.copy(alpha = 0.20f), CircleShape)
+                                    .border(1.dp, TogetherCrimson.copy(alpha = 0.50f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Groups,
+                                    contentDescription = null,
+                                    tint = TogetherCrimson,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
                         Text(
+                            text = "Start a Live Session",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Everyone hears the same track at the exact same moment. You stay in control.",
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = TogetherMutedText,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(24.dp))
+
+                        TogetherCrimsonCta(
                             text = "Create Room",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp
+                            enabled = displayNameInput.isNotBlank(),
+                            onClick = {
+                                focusManager.clearFocus()
+                                MeowsicTogetherEngine.createRoom(displayNameInput.trim())
+                            }
                         )
                     }
                 }
-            }
-        } else {
-            // JOIN CARD
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = cardColor,
-                border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(22.dp)
-                ) {
-                    Text(
-                        text = "ROOM CODE",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.2.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+            } else {
+                // JOIN A ROOM CARD
+                val canJoin = displayNameInput.isNotBlank() && joinCodeInput.length == 8
+                val codeShape = RoundedCornerShape(18.dp)
 
-                    // 8-character input with inline Paste button
-                    OutlinedTextField(
-                        value = joinCodeInput,
-                        onValueChange = { input ->
-                            joinCodeInput = input.filter { it.isLetterOrDigit() }.take(8).uppercase()
-                        },
-                        placeholder = {
-                            Text(
-                                "8-character code",
-                                color = onSurfaceVariant.copy(alpha = 0.7f),
-                                fontFamily = FontFamily.Monospace
-                            )
-                        },
-                        singleLine = true,
-                        trailingIcon = {
-                            Surface(
-                                onClick = {
-                                    val text = clipboardManager.getText()?.text.orEmpty()
-                                    val extracted = text.filter { it.isLetterOrDigit() }.take(8).uppercase()
-                                    if (extracted.isNotBlank()) {
-                                        joinCodeInput = extracted
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.padding(end = 6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentPaste,
-                                        contentDescription = "Paste",
-                                        tint = onSurface,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Paste",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = onSurface
-                                    )
-                                }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Characters,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = { focusManager.clearFocus() }
-                        ),
-                        textStyle = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
-                        ),
-                        shape = CircleShape,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = borderColor,
-                            focusedTextColor = onSurface,
-                            unfocusedTextColor = onSurface,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    val canJoin = displayNameInput.isNotBlank() && joinCodeInput.length == 8
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            MeowsicTogetherEngine.joinRoom(joinCodeInput, displayNameInput.trim())
-                        },
-                        enabled = canJoin,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            disabledContainerColor = onSurface.copy(alpha = 0.12f),
-                            disabledContentColor = onSurface.copy(alpha = 0.38f)
-                        ),
+                TogetherGlassCard(cornerRadius = 24.dp) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .padding(22.dp)
                     ) {
-                        Text(
+                        TogetherMicroLabel("ENTER ROOM CODE")
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(58.dp)
+                                .clip(codeShape)
+                                .background(Color.White.copy(alpha = 0.06f), codeShape)
+                                .border(
+                                    0.75.dp,
+                                    if (joinCodeInput.length == 8) {
+                                        TogetherCrimson.copy(alpha = 0.6f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.14f)
+                                    },
+                                    codeShape
+                                )
+                                .padding(start = 18.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (joinCodeInput.isEmpty()) {
+                                    Text(
+                                        text = "W27B W1N4",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
+                                        letterSpacing = 3.sp,
+                                        color = Color.White.copy(alpha = 0.25f)
+                                    )
+                                }
+                                BasicTextField(
+                                    value = joinCodeInput,
+                                    onValueChange = { input ->
+                                        joinCodeInput = input.filter { it.isLetterOrDigit() }.take(8).uppercase()
+                                    },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = Color.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
+                                        letterSpacing = 3.sp
+                                    ),
+                                    cursorBrush = SolidColor(TogetherCrimson),
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.Characters,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(TogetherInnerPillFill, RoundedCornerShape(12.dp))
+                                    .border(0.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val text = clipboardManager.getText()?.text.orEmpty()
+                                        val extracted = text.filter { it.isLetterOrDigit() }.take(8).uppercase()
+                                        if (extracted.isNotBlank()) {
+                                            joinCodeInput = extracted
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = "Paste",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Paste",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(22.dp))
+
+                        TogetherCrimsonCta(
                             text = "Join Room",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp
+                            enabled = canJoin,
+                            onClick = {
+                                focusManager.clearFocus()
+                                MeowsicTogetherEngine.joinRoom(joinCodeInput, displayNameInput.trim())
+                            }
                         )
                     }
                 }
@@ -708,232 +1078,180 @@ private fun TogetherLobby(state: TogetherUiState) {
 private fun LiveRoomDashboard(state: TogetherUiState) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    val isDarkTheme = LocalMeowsicDarkTheme.current
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val cardColor = MaterialTheme.colorScheme.surfaceContainer
-    val pillColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    val borderColor = MaterialTheme.colorScheme.outlineVariant
-    val liveGreen = if (isDarkTheme) Color(0xFF4CAF50) else Color(0xFF2E7D32)
-    val liveGreenLabel = if (isDarkTheme) Color(0xFF81C784) else Color(0xFF1B5E20)
-    val warningAmber = if (isDarkTheme) Color(0xFFFFB74D) else Color(0xFFB26A00)
     var codeCopied by remember { mutableStateOf(false) }
     var showQrInvite by rememberSaveable { mutableStateOf(false) }
 
+    val pulse = rememberInfiniteTransition(label = "liveDotPulse")
+    val liveDotAlpha by pulse.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "liveDotAlpha"
+    )
+
     LaunchedEffect(codeCopied) {
         if (codeCopied) {
-            kotlinx.coroutines.delay(2000L)
+            delay(2000L)
             codeCopied = false
         }
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        // 1. HERO ROOM CODE & INVITE CARD
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = cardColor,
-            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-        ) {
-            Column(
+        // 1. LIVE ROOM TICKET CARD
+        TogetherGlassCard(cornerRadius = 24.dp) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                TogetherCrimson.copy(alpha = 0.14f),
+                                TogetherEmerald.copy(alpha = 0.04f),
+                                Color.Transparent
+                            )
+                        )
+                    )
             ) {
-                // Top row badges
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Pulsing LIVE badge
-                    Surface(
-                        shape = CircleShape,
-                        color = liveGreen.copy(alpha = 0.15f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, liveGreen.copy(alpha = 0.30f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(TogetherEmerald.copy(alpha = 0.16f), CircleShape)
+                                .border(0.5.dp, TogetherEmerald.copy(alpha = 0.40f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(liveGreen)
+                                    .background(TogetherEmerald.copy(alpha = liveDotAlpha))
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "LIVE",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = liveGreenLabel
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = TogetherEmerald
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(TogetherInnerPillFill, CircleShape)
+                                .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (state.isHost) "HOST" else "LISTENER",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = Color.White.copy(alpha = 0.9f)
                             )
                         }
                     }
 
-                    // Role Badge
-                    Surface(
-                        shape = CircleShape,
-                        color = pillColor
-                    ) {
-                        Text(
-                            text = if (state.isHost) "HOST" else "LISTENER",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = onSurface,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
+                    Spacer(modifier = Modifier.height(22.dp))
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Big Spaced Monospace Room Code
-                Text(
-                    text = state.roomCode.chunked(4).joinToString("   "),
-                    style = MaterialTheme.typography.headlineLarge.copy(
+                    Text(
+                        text = formatTogetherRoomCode(state.roomCode),
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 32.sp,
-                        letterSpacing = 4.sp
-                    ),
-                    color = onSurface
-                )
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 30.sp,
+                        letterSpacing = 2.sp,
+                        color = Color.White,
+                        maxLines = 1
+                    )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(22.dp))
 
-                // Action Pills (Copy, Share, QR)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Copy Pill
-                    Surface(
-                        onClick = {
-                            clipboardManager.setText(AnnotatedString(state.roomCode))
-                            codeCopied = true
-                        },
-                        shape = CircleShape,
-                        color = pillColor,
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (codeCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                tint = if (codeCopied) liveGreen else onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (codeCopied) "Copied!" else "Copy",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (codeCopied) liveGreenLabel else onSurface
-                            )
-                        }
-                    }
-
-                    // Share Pill
-                    Surface(
-                        onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "Join my Meowsic Listen Together room!\nRoom Code: ${state.roomCode}"
-                                )
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Room Code"))
-                        },
-                        shape = CircleShape,
-                        color = pillColor,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = null,
-                                tint = onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Share",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = onSurface
-                            )
-                        }
-                    }
-
-                    // QR Pill
-                    Surface(
-                        onClick = { showQrInvite = !showQrInvite },
-                        shape = CircleShape,
-                        color = if (showQrInvite) MaterialTheme.colorScheme.primary else pillColor,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.QrCode,
-                                contentDescription = null,
-                                tint = if (showQrInvite) MaterialTheme.colorScheme.onPrimary else onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "QR Code",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (showQrInvite) MaterialTheme.colorScheme.onPrimary else onSurface
-                            )
-                        }
-                    }
-                }
-
-                // QR Code Animated Drawer
-                AnimatedVisibility(
-                    visible = showQrInvite,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.White,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
-                            modifier = Modifier.size(180.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(14.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                MeowsicQrCanvas(content = state.roomCode)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "Scan with phone camera to join room",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = onSurfaceVariant
+                        TogetherGlassActionPill(
+                            label = if (codeCopied) "Copied!" else "Copy",
+                            icon = if (codeCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            active = codeCopied,
+                            accentColor = TogetherEmerald,
+                            contentTint = if (codeCopied) TogetherEmerald else Color.White,
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(state.roomCode))
+                                codeCopied = true
+                            },
+                            modifier = Modifier.weight(1f)
                         )
+                        TogetherGlassActionPill(
+                            label = "Share",
+                            icon = Icons.Rounded.Share,
+                            onClick = {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Join my Meowsic Listen Together room!\nRoom Code: ${state.roomCode}"
+                                    )
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Room Code"))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TogetherGlassActionPill(
+                            label = "QR Code",
+                            icon = Icons.Rounded.QrCode,
+                            active = showQrInvite,
+                            accentColor = TogetherCrimson,
+                            contentTint = if (showQrInvite) Color.White else Color.White,
+                            onClick = { showQrInvite = !showQrInvite },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showQrInvite,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color.White,
+                                modifier = Modifier.size(184.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    MeowsicQrCanvas(content = state.roomCode)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Scan with phone camera to join room",
+                                fontSize = 12.sp,
+                                color = TogetherMutedText
+                            )
+                        }
                     }
                 }
             }
@@ -943,12 +1261,7 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
 
         // 2. NOW PLAYING SYNC CARD
         state.currentTrack?.let { track ->
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = cardColor,
-                border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-            ) {
+            TogetherGlassCard(cornerRadius = 22.dp) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -958,10 +1271,12 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            modifier = Modifier.size(52.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            color = pillColor
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(TogetherInnerPillFill),
+                            contentAlignment = Alignment.Center
                         ) {
                             if (track.thumbnail.isNotBlank()) {
                                 AsyncImage(
@@ -971,14 +1286,12 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MusicNote,
-                                        contentDescription = null,
-                                        tint = onSurfaceVariant,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = TogetherMutedText,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
                         }
 
@@ -986,17 +1299,18 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = track.title.ifEmpty { "Syncing track..." },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                color = onSurface,
+                                text = track.title.ifEmpty { "Syncing track…" },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = track.artist.ifEmpty { "Live Sync" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = onSurfaceVariant,
+                                fontSize = 12.sp,
+                                color = TogetherMutedText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1004,62 +1318,46 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        // In Sync badge
-                        Surface(
-                            shape = CircleShape,
-                            color = pillColor
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(TogetherEmerald.copy(alpha = 0.14f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    tint = liveGreen,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "In Sync",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = onSurface
-                                )
-                            }
+                            TogetherMiniEqualizer(color = TogetherEmerald)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Synced",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TogetherEmerald
+                            )
                         }
 
-                        // Guest Resync Pill Button
                         if (!state.isHost) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                onClick = { MeowsicTogetherEngine.requestSync() },
-                                shape = CircleShape,
-                                color = pillColor
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(TogetherInnerPillFill, CircleShape)
+                                    .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                                    .clickable { MeowsicTogetherEngine.requestSync() },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Sync,
-                                        contentDescription = "Resync",
-                                        tint = onSurface,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Resync",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = onSurface
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Sync,
+                                    contentDescription = "Resync",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
 
-                    // Buffering Indicator
                     if (state.bufferingUsers.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(start = 2.dp)
@@ -1067,13 +1365,13 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(12.dp),
                                 strokeWidth = 1.5.dp,
-                                color = warningAmber
+                                color = TogetherAmber
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Waiting for friends to buffer...",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = warningAmber
+                                text = "Waiting for friends to buffer…",
+                                fontSize = 11.sp,
+                                color = TogetherAmber
                             )
                         }
                     }
@@ -1084,53 +1382,53 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
 
         // 3. PENDING JOIN REQUESTS (Host Only)
         if (state.isHost && state.pendingJoinRequests.isNotEmpty()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = cardColor,
-                border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-            ) {
+            TogetherGlassCard(cornerRadius = 22.dp) {
                 Column(modifier = Modifier.padding(18.dp)) {
-                    Text(
-                        text = "JOIN REQUESTS (${state.pendingJoinRequests.size})",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.2.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = onSurfaceVariant
-                    )
+                    TogetherMicroLabel("JOIN REQUESTS · ${state.pendingJoinRequests.size}")
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    state.pendingJoinRequests.forEach { req ->
+                    state.pendingJoinRequests.forEachIndexed { index, req ->
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(TogetherHairline)
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = req.username,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = onSurface,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
                                 modifier = Modifier.weight(1f)
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { MeowsicTogetherEngine.rejectJoin(req.userId) },
-                                    shape = CircleShape
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(TogetherDestructiveFill, CircleShape)
+                                        .border(0.5.dp, TogetherDestructive.copy(alpha = 0.4f), CircleShape)
+                                        .clickable { MeowsicTogetherEngine.rejectJoin(req.userId) }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
-                                    Text("Decline", color = MaterialTheme.colorScheme.error)
+                                    Text("Decline", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TogetherDestructive)
                                 }
-                                Button(
-                                    onClick = { MeowsicTogetherEngine.approveJoin(req.userId) },
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(TogetherCrimson, CircleShape)
+                                        .clickable { MeowsicTogetherEngine.approveJoin(req.userId) }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
-                                    Text("Accept", fontWeight = FontWeight.Bold)
+                                    Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 }
                             }
                         }
@@ -1140,76 +1438,79 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // PENDING SONG SUGGESTIONS (Host Only, when allowParticipantControl == false)
+        // PENDING SONG SUGGESTIONS (Host Only)
         if (state.isHost && state.pendingSuggestions.isNotEmpty()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = cardColor,
-                border = androidx.compose.foundation.BorderStroke(1.dp, warningAmber.copy(alpha = 0.35f))
+            TogetherGlassCard(
+                cornerRadius = 22.dp,
+                borderBrush = SolidColor(TogetherAmber.copy(alpha = 0.35f))
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
-                                .background(warningAmber)
+                                .background(TogetherAmber)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "SONG REQUESTS (${state.pendingSuggestions.size})",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                letterSpacing = 1.2.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = warningAmber
-                        )
+                        TogetherMicroLabel("SONG REQUESTS · ${state.pendingSuggestions.size}", color = TogetherAmber)
                     }
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    state.pendingSuggestions.forEach { suggestion ->
+                    state.pendingSuggestions.forEachIndexed { index, suggestion ->
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(TogetherHairline)
+                            )
+                        }
                         val track = suggestion.trackInfo
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = track?.title?.ifEmpty { "Suggested song" } ?: "Suggested song",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "${suggestion.fromUsername} · ${track?.artist.orEmpty().ifEmpty { "Artist" }}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    color = TogetherMutedText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { MeowsicTogetherEngine.rejectSuggestion(suggestion.suggestionId) },
-                                    shape = CircleShape
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(TogetherDestructiveFill, CircleShape)
+                                        .border(0.5.dp, TogetherDestructive.copy(alpha = 0.4f), CircleShape)
+                                        .clickable { MeowsicTogetherEngine.rejectSuggestion(suggestion.suggestionId) }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
-                                    Text("Decline", color = MaterialTheme.colorScheme.error)
+                                    Text("Decline", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TogetherDestructive)
                                 }
-                                Button(
-                                    onClick = { MeowsicTogetherEngine.acceptAndPlaySuggestion(suggestion) },
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(TogetherCrimson, CircleShape)
+                                        .clickable { MeowsicTogetherEngine.acceptAndPlaySuggestion(suggestion) }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
                                 ) {
-                                    Text("Play", fontWeight = FontWeight.Bold)
+                                    Text("Play", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 }
                             }
                         }
@@ -1219,127 +1520,131 @@ private fun LiveRoomDashboard(state: TogetherUiState) {
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // 4. HOST CONTROLS CARD (Host Only)
+        // 4. HOST CONTROLS (iOS Grouped Inset List)
         if (state.isHost) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = cardColor,
-                border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Text(
-                        text = "HOST CONTROLS",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.2.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = onSurfaceVariant
+            TogetherMicroLabel("HOST CONTROLS", modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+            TogetherGlassCard(cornerRadius = 22.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-approve joins",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Anyone with the code enters without asking",
+                            fontSize = 12.sp,
+                            color = TogetherMutedText
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = state.autoApproveJoins,
+                        onCheckedChange = { MeowsicTogetherEngine.updateAutoApprove(it) },
+                        colors = TogetherSwitchColors()
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Auto-approve joins
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Auto-approve joins",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = onSurface
-                            )
-                            Text(
-                                text = "Anyone with the code enters without asking",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = state.autoApproveJoins,
-                            onCheckedChange = { MeowsicTogetherEngine.updateAutoApprove(it) }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Participant music control
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Participant music control",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = onSurface
-                            )
-                            Text(
-                                text = "Auto-play songs picked by listeners in the room",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = state.allowParticipantControl,
-                            onCheckedChange = { MeowsicTogetherEngine.updateAllowParticipantControl(it) }
-                        )
-                    }
                 }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
 
-        // 5. LISTENERS LIST CARD
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = cardColor,
-            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Text(
-                    text = "LISTENING NOW (${state.users.size})",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = onSurfaceVariant
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp)
+                        .height(0.5.dp)
+                        .background(TogetherHairline)
                 )
-                Spacer(modifier = Modifier.height(12.dp))
 
-                state.users.forEach { user ->
-                    ListenerRow(
-                        user = user,
-                        isHostViewer = state.isHost,
-                        isMe = (user.userId == state.myUserId),
-                        onKick = { MeowsicTogetherEngine.kickUser(user.userId) },
-                        onBlock = { MeowsicTogetherEngine.blockUser(user.username) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Participant music control",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Auto-play songs picked by listeners in the room",
+                            fontSize = 12.sp,
+                            color = TogetherMutedText
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = state.allowParticipantControl,
+                        onCheckedChange = { MeowsicTogetherEngine.updateAllowParticipantControl(it) },
+                        colors = TogetherSwitchColors()
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(18.dp))
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        // 5. LISTENING NOW SECTION
+        TogetherMicroLabel(
+            text = "LISTENING NOW · ${state.users.size}",
+            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
+        )
+        TogetherGlassCard(cornerRadius = 22.dp) {
+            state.users.forEachIndexed { index, user ->
+                if (index > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 66.dp)
+                            .height(0.5.dp)
+                            .background(TogetherHairline)
+                    )
+                }
+                ListenerRow(
+                    user = user,
+                    isHostViewer = state.isHost,
+                    isMe = (user.userId == state.myUserId),
+                    onKick = { MeowsicTogetherEngine.kickUser(user.userId) },
+                    onBlock = { MeowsicTogetherEngine.blockUser(user.username) }
+                )
+            }
+        }
 
-        // 6. LEAVE ROOM BUTTON
-        Button(
-            onClick = { MeowsicTogetherEngine.leaveRoom() },
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer
-            ),
+        Spacer(modifier = Modifier.height(22.dp))
+
+        // 6. LEAVE ROOM (Refined Destructive Glass Pill)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
+                .clip(CircleShape)
+                .background(TogetherDestructiveFill, CircleShape)
+                .border(1.dp, TogetherDestructive.copy(alpha = 0.45f), CircleShape)
+                .clickable { MeowsicTogetherEngine.leaveRoom() },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                contentDescription = null,
+                tint = TogetherDestructive,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "Leave Room",
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp
+                color = TogetherDestructive,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }
@@ -1354,31 +1659,18 @@ private fun ListenerRow(
     onBlock: () -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
-    val isDarkTheme = LocalMeowsicDarkTheme.current
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val hostGreen = if (isDarkTheme) Color(0xFF4CAF50) else Color(0xFF2E7D32)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val initial = user.username.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-        Surface(
-            shape = CircleShape,
-            color = if (user.isHost) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = initial,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (user.isHost) MaterialTheme.colorScheme.onPrimary else onSurface
-                )
-            }
-        }
+        TogetherMonogramAvatar(
+            name = user.username.ifEmpty { "G" },
+            isHostStyle = user.isHost,
+            size = 38.dp
+        )
 
         Spacer(modifier = Modifier.width(12.dp))
 
@@ -1386,52 +1678,69 @@ private fun ListenerRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = user.username.ifEmpty { "Guest" },
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = onSurface
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
                 )
                 if (isMe) {
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "(You)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = onSurfaceVariant
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f), CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "You",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TogetherMutedText
+                        )
+                    }
                 }
-            }
-            if (user.isHost) {
-                Text(
-                    text = "Host",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = hostGreen
-                )
+                if (user.isHost) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(TogetherEmerald.copy(alpha = 0.16f), CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Host",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TogetherEmerald
+                        )
+                    }
+                }
             }
         }
 
         if (isHostViewer && !isMe) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    onClick = { MeowsicTogetherEngine.transferHost(user.userId) },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.padding(end = 4.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(TogetherInnerPillFill, CircleShape)
+                        .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                        .clickable { MeowsicTogetherEngine.transferHost(user.userId) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SwapHoriz,
-                            contentDescription = "Make Host",
-                            tint = onSurface,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Make Host",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = onSurface
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = "Make Host",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Make Host",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
                 }
 
                 Box {
@@ -1439,7 +1748,7 @@ private fun ListenerRow(
                         Icon(
                             imageVector = Icons.Rounded.PersonRemove,
                             contentDescription = "Manage user",
-                            tint = onSurfaceVariant,
+                            tint = TogetherMutedText,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1453,9 +1762,7 @@ private fun ListenerRow(
                                 showMenu = false
                                 MeowsicTogetherEngine.transferHost(user.userId)
                             },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
-                            }
+                            leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) }
                         )
                         DropdownMenuItem(
                             text = { Text("Kick from room") },
@@ -1463,9 +1770,7 @@ private fun ListenerRow(
                                 showMenu = false
                                 onKick()
                             },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Delete, contentDescription = null)
-                            }
+                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) }
                         )
                         DropdownMenuItem(
                             text = { Text("Block user") },
@@ -1473,19 +1778,19 @@ private fun ListenerRow(
                                 showMenu = false
                                 onBlock()
                             },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Block, contentDescription = null)
-                            }
+                            leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null) }
                         )
                     }
                 }
             }
+        } else {
+            TogetherMiniEqualizer(color = TogetherEmerald)
         }
     }
 }
 
 // ===========================================================================
-// SETTINGS BOTTOM SHEET
+// SETTINGS MODAL BOTTOM SHEET
 // ===========================================================================
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1497,216 +1802,264 @@ private fun TogetherSettingsBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var customUrlInput by rememberSaveable(state.customServerUrl) { mutableStateOf(state.customServerUrl) }
     var useDefaultServer by rememberSaveable(state.customServerUrl) { mutableStateOf(state.customServerUrl.isBlank()) }
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val optionCardColor = MaterialTheme.colorScheme.surfaceContainer
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = onSurface
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = TogetherSheetBg,
+        contentColor = Color.White,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.24f))
+            )
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Text(
                 text = "Together Settings",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = onSurface
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+                color = Color.White
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // SERVER SELECTION
-            Text(
-                text = "RELAY SERVER",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    letterSpacing = 1.2.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Default Community Server
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        useDefaultServer = true
-                        customUrlInput = ""
-                        MeowsicTogetherEngine.updateCustomServerUrl("")
-                    },
-                shape = RoundedCornerShape(18.dp),
-                color = optionCardColor
+            TogetherMicroLabel("RELAY SERVER", modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+            TogetherGlassCard(
+                cornerRadius = 22.dp,
+                fillColor = Color.White.copy(alpha = 0.06f)
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            useDefaultServer = true
+                            customUrlInput = ""
+                            MeowsicTogetherEngine.updateCustomServerUrl("")
+                        }
+                        .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (useDefaultServer) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = null,
-                        tint = if (useDefaultServer) MaterialTheme.colorScheme.primary else onSurfaceVariant
-                    )
+                    TogetherRadioCircle(selected = useDefaultServer)
                     Spacer(modifier = Modifier.width(14.dp))
                     Column {
                         Text(
                             text = MeowsicTogetherEngine.DEFAULT_SERVER_LABEL,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                            color = onSurface
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
                         )
                         Text(
                             text = "Standard open community relay",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = onSurfaceVariant
+                            fontSize = 12.sp,
+                            color = TogetherMutedText
                         )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 52.dp)
+                        .height(0.5.dp)
+                        .background(TogetherHairline)
+                )
 
-            // Custom Server
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { useDefaultServer = false },
-                shape = RoundedCornerShape(18.dp),
-                color = optionCardColor
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { useDefaultServer = false }
+                        .padding(16.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (!useDefaultServer) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-                            contentDescription = null,
-                            tint = if (!useDefaultServer) MaterialTheme.colorScheme.primary else onSurfaceVariant
-                        )
+                        TogetherRadioCircle(selected = !useDefaultServer)
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
                             Text(
                                 text = "Custom Server",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                color = onSurface
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
                             )
                             Text(
                                 text = "Enter custom wss:// address",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = onSurfaceVariant
+                                fontSize = 12.sp,
+                                color = TogetherMutedText
                             )
                         }
                     }
 
-                    if (!useDefaultServer) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = customUrlInput,
-                            onValueChange = {
-                                customUrlInput = it
-                                MeowsicTogetherEngine.updateCustomServerUrl(it)
-                            },
-                            placeholder = { Text("wss://...", color = onSurfaceVariant.copy(alpha = 0.7f)) },
-                            singleLine = true,
-                            shape = CircleShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                focusedTextColor = onSurface,
-                                unfocusedTextColor = onSurface
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    AnimatedVisibility(visible = !useDefaultServer) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (customUrlInput.isEmpty()) {
+                                Text(
+                                    text = "wss://...",
+                                    fontSize = 14.sp,
+                                    color = Color.White.copy(alpha = 0.35f)
+                                )
+                            }
+                            BasicTextField(
+                                value = customUrlInput,
+                                onValueChange = {
+                                    customUrlInput = it
+                                    MeowsicTogetherEngine.updateCustomServerUrl(it)
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                                cursorBrush = SolidColor(TogetherCrimson),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // PLAYBACK SETTINGS
-            Text(
-                text = "PLAYBACK",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    letterSpacing = 1.2.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = optionCardColor
+            TogetherMicroLabel("PLAYBACK", modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+            TogetherGlassCard(
+                cornerRadius = 22.dp,
+                fillColor = Color.White.copy(alpha = 0.06f)
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Follow host volume",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = onSurface
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Sync device volume with host adjustments",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = onSurfaceVariant
+                            fontSize = 12.sp,
+                            color = TogetherMutedText
                         )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = state.followHostVolume,
-                        onCheckedChange = { MeowsicTogetherEngine.updateFollowHostVolume(it) }
+                        onCheckedChange = { MeowsicTogetherEngine.updateFollowHostVolume(it) },
+                        colors = TogetherSwitchColors()
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // BLOCKED USERS
-            Text(
-                text = "BLOCKED USERS (${state.blockedUsers.size})",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    letterSpacing = 1.2.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = onSurfaceVariant
+            TogetherMicroLabel(
+                text = "BLOCKED USERS · ${state.blockedUsers.size}",
+                modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
             )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (state.blockedUsers.isEmpty()) {
-                Text(
-                    text = "Nobody is blocked",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = onSurfaceVariant
-                )
-            } else {
-                state.blockedUsers.forEach { blockedName ->
+            TogetherGlassCard(
+                cornerRadius = 22.dp,
+                fillColor = Color.White.copy(alpha = 0.06f)
+            ) {
+                if (state.blockedUsers.isEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = blockedName,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = onSurface
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.38f),
+                            modifier = Modifier.size(18.dp)
                         )
-                        TextButton(onClick = { MeowsicTogetherEngine.unblockUser(blockedName) }) {
-                            Text("Unblock", color = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "Nobody is blocked",
+                            fontSize = 14.sp,
+                            color = TogetherMutedText
+                        )
+                    }
+                } else {
+                    state.blockedUsers.forEachIndexed { index, blockedName ->
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp)
+                                    .height(0.5.dp)
+                                    .background(TogetherHairline)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = blockedName,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
+                            TextButton(onClick = { MeowsicTogetherEngine.unblockUser(blockedName) }) {
+                                Text("Unblock", color = TogetherCrimson, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun TogetherRadioCircle(selected: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(if (selected) TogetherCrimson else Color.Transparent, CircleShape)
+            .border(
+                width = if (selected) 0.dp else 1.5.dp,
+                color = if (selected) Color.Transparent else Color.White.copy(alpha = 0.32f),
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Selected",
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
         }
     }
 }
