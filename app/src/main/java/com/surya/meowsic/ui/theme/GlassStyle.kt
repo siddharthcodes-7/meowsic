@@ -23,14 +23,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
+import kotlin.math.sign
 
 /**
  * Unified Liquid Glass tokens & modifiers backed by `io.github.kyant0:backdrop`.
@@ -88,6 +94,90 @@ object Glass {
     fun sheetFallbackFill(isDark: Boolean): Color = if (isDark) DarkSheetFallbackFill else LightSheetFallbackFill
 }
 
+internal fun frostedBlurPx(
+    luminance: Float,
+    densityPxPerDp: Float,
+    blurScale: Float = 1f,
+): Float {
+    val l = (luminance * 2f - 1f).let { sign(it) * it * it }
+    val dpValue = if (l > 0f) lerp(8f, 16f, l) else lerp(8f, 2f, -l)
+    return dpValue * densityPxPerDp * blurScale
+}
+
+internal fun frostedScrimAlpha(
+    luminance: Float,
+    minScrim: Float = 0.12f,
+    maxScrim: Float = 0.50f,
+): Float = lerp(minScrim, maxScrim, ((luminance - 0.3f) / 0.5f).coerceIn(0f, 1f))
+
+internal fun BackdropEffectScope.applyFrostedGlassEffects(
+    luminance: Float,
+    blurScale: Float = 1f,
+    lensHeightPx: Float? = null,
+    lensAmountPx: Float? = null,
+    includeLens: Boolean = true,
+) {
+    vibrancy()
+    colorControls(
+        brightness = 0.05f,
+        contrast = 1f,
+        saturation = 1.5f,
+    )
+    blur(frostedBlurPx(luminance = luminance, densityPxPerDp = 1f.dp.toPx(), blurScale = blurScale))
+    if (includeLens && Glass.supportsShaders) {
+        lens(
+            lensHeightPx ?: (size.minDimension / 4f),
+            lensAmountPx ?: (size.minDimension / 2f),
+            false,
+        )
+    }
+}
+
+/**
+ * Renders the Frosted Glass surface effect:
+ * - vibrancy() + neutral colorControls (brightness 0.05, contrast 1.0, saturation 1.5)
+ *   so colors glow through without washing out to milky white.
+ * - Luminance-adaptive Gaussian blur (8dp-16dp on bright content, 2dp-8dp on dark content).
+ * - Shallow seam-free lens refraction (minDimension / 4 height, depthEffect = false).
+ * - Directional glass rim highlight (Highlight.Default).
+ * - Adaptive frosted scrim (12%-50% black in dark mode, 12%-50% white in light mode).
+ */
+fun Modifier.drawFrostedGlass(
+    backdrop: Backdrop,
+    shape: Shape,
+    isDark: Boolean = true,
+    layer: GraphicsLayer? = null,
+    luminance: () -> Float = { 0.5f },
+    highlight: Highlight = Highlight.Default,
+    blurScale: Float = 1f,
+    minScrim: Float = 0.12f,
+    maxScrim: Float = 0.50f,
+    lensHeight: Dp? = null,
+    lensAmount: Dp? = null,
+): Modifier = this.drawBackdrop(
+    backdrop = backdrop,
+    shape = { shape },
+    highlight = { highlight },
+    effects = {
+        applyFrostedGlassEffects(
+            luminance = luminance(),
+            blurScale = blurScale,
+            lensHeightPx = lensHeight?.toPx(),
+            lensAmountPx = lensAmount?.toPx(),
+            includeLens = true,
+        )
+    },
+    onDrawBackdrop = { drawBackdrop ->
+        drawBackdrop()
+        layer?.record { drawBackdrop() }
+    },
+    onDrawSurface = {
+        val darken = frostedScrimAlpha(luminance(), minScrim, maxScrim)
+        drawRect((if (isDark) Color.Black else Color.White).copy(alpha = darken))
+    },
+)
+
+@Composable
 fun Modifier.liquidGlass(
     backdrop: Backdrop,
     shape: CornerBasedShape = RoundedCornerShape(percent = 50),
@@ -99,18 +189,30 @@ fun Modifier.liquidGlass(
     enabled: Boolean = true,
     isDark: Boolean = true,
     transparentWhenDisabled: Boolean = false,
+    frostedLayer: GraphicsLayer? = null,
+    frostedLuminance: () -> Float = { 0.5f },
 ): Modifier = if (enabled && Glass.supportsBlur) {
-    this.drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = {
-            if (Glass.supportsShaders) vibrancy()                 // 1) colour
-            blur(blurRadius.toPx())                               // 2) blur
-            if (Glass.supportsShaders) lens(lensHeight.toPx(), lensAmount.toPx()) // 3) refraction
-        },
-        highlight = { Highlight.Default.copy(alpha = Glass.RimAlpha) }, // directional rim light
-        onDrawSurface = { drawRect(scrim) },
-    )
+    if (LocalMeowsicGlassVariant.current == MeowsicGlassVariant.FROSTED) {
+        this.drawFrostedGlass(
+            backdrop = backdrop,
+            shape = shape,
+            isDark = isDark,
+            layer = frostedLayer,
+            luminance = frostedLuminance,
+        )
+    } else {
+        this.drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                if (Glass.supportsShaders) vibrancy()                 // 1) colour
+                blur(blurRadius.toPx())                               // 2) blur
+                if (Glass.supportsShaders) lens(lensHeight.toPx(), lensAmount.toPx()) // 3) refraction
+            },
+            highlight = { Highlight.Default.copy(alpha = Glass.RimAlpha) }, // directional rim light
+            onDrawSurface = { drawRect(scrim) },
+        )
+    }
 } else if (transparentWhenDisabled) {
     // Borderless icon/control mode for player buttons when Liquid Glass is OFF
     this
@@ -124,6 +226,7 @@ fun Modifier.liquidGlass(
 /**
  * Circular floating Liquid Glass icon button (40.dp - 52.dp).
  */
+@Composable
 fun Modifier.liquidGlassIconButton(
     backdrop: Backdrop,
     enabled: Boolean = true,
@@ -149,6 +252,7 @@ fun Modifier.liquidGlassIconButton(
 /**
  * Floating Liquid Glass pill (top action groups, Playing Queue pill, segmented controls, search pill).
  */
+@Composable
 fun Modifier.liquidGlassPill(
     backdrop: Backdrop,
     enabled: Boolean = true,
@@ -159,6 +263,8 @@ fun Modifier.liquidGlassPill(
     lensHeight: Dp = Glass.LensHeight,
     lensAmount: Dp = Glass.LensAmount,
     transparentWhenDisabled: Boolean = false,
+    frostedLayer: GraphicsLayer? = null,
+    frostedLuminance: () -> Float = { 0.5f },
 ): Modifier = this.liquidGlass(
     backdrop = backdrop,
     shape = shape,
@@ -170,11 +276,14 @@ fun Modifier.liquidGlassPill(
     enabled = enabled,
     isDark = isDark,
     transparentWhenDisabled = transparentWhenDisabled,
+    frostedLayer = frostedLayer,
+    frostedLuminance = frostedLuminance,
 )
 
 /**
  * Floating Liquid Glass bottom sheet / modal overlay (Playing Queue, Add to Playlist, Track 3-Dot Menu).
  */
+@Composable
 fun Modifier.liquidGlassSheet(
     backdrop: Backdrop,
     enabled: Boolean = true,
@@ -207,11 +316,37 @@ val LightRimBrush = Brush.linearGradient(
     1.00f to Color.Black.copy(alpha = 0.10f),
 )
 
+private val FrostedRimBrush = Brush.linearGradient(
+    0.00f to Color.White.copy(alpha = 0.45f * 0.35f),
+    0.35f to Color.White.copy(alpha = 0.05f * 0.35f),
+    0.65f to Color.White.copy(alpha = 0.05f * 0.35f),
+    1.00f to Color.White.copy(alpha = 0.20f * 0.35f),
+)
+
+private val LightFrostedRimBrush = Brush.linearGradient(
+    0.00f to Color.Black.copy(alpha = 0.16f * 0.35f),
+    0.35f to Color.Black.copy(alpha = 0.03f * 0.35f),
+    0.65f to Color.Black.copy(alpha = 0.03f * 0.35f),
+    1.00f to Color.Black.copy(alpha = 0.10f * 0.35f),
+)
+
+@Composable
 fun Modifier.rim(
     shape: Shape,
     width: Dp = 0.75.dp,
     isDark: Boolean = true,
-) = this.border(width, if (isDark) RimBrush else LightRimBrush, shape)
+): Modifier {
+    val softenForFrosted =
+        LocalMeowsicLiquidGlassEnabled.current &&
+            LocalMeowsicGlassVariant.current == MeowsicGlassVariant.FROSTED
+    val brush = when {
+        softenForFrosted && isDark -> FrostedRimBrush
+        softenForFrosted && !isDark -> LightFrostedRimBrush
+        isDark -> RimBrush
+        else -> LightRimBrush
+    }
+    return this.border(width, brush, shape)
+}
 
 fun Modifier.horizontalFade(width: Dp = 16.dp) = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
