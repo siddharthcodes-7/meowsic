@@ -27,6 +27,27 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+enum class BrowseCategoryGroup(val title: String) {
+    MOODS_AND_ACTIVITIES("Moods & Activities"),
+    LANGUAGES("Languages"),
+    GENRES("Genres"),
+    CLASSICAL_AND_DEVOTIONAL("Classical & Devotional"),
+    WORLD("World"),
+    MORE("More")
+}
+
+data class BrowseCategorySection(
+    val group: BrowseCategoryGroup,
+    val categories: List<BrowseCategory>
+)
+
+data class LanguageQuickChip(
+    val label: String,
+    val targetCategoryTitle: String,
+    val targetCategoryId: String,
+    val fallbackQuery: String
+)
+
 data class BrowseCategory(
     val id: String,
     val title: String,
@@ -34,7 +55,8 @@ data class BrowseCategory(
     val startColorHex: Long,
     val endColorHex: Long,
     val thumbnailUrl: String = "",
-    val params: String = ""
+    val params: String = "",
+    val group: BrowseCategoryGroup = BrowseCategoryGroup.GENRES
 )
 
 object MeowsicBrowseCategories {
@@ -137,33 +159,217 @@ object MeowsicBrowseCategories {
     @Volatile
     private var directorySyncDeferred: CompletableDeferred<Unit>? = null
 
+    val languageQuickChips: List<LanguageQuickChip> = listOf(
+        LanguageQuickChip("Hindi/Bollywood", "Bollywood & Desi", "bollywood_desi", "bollywood top hits hindi"),
+        LanguageQuickChip("Tamil", "Tamil", "tamil", "tamil hits songs"),
+        LanguageQuickChip("Telugu", "Telugu", "telugu", "telugu hits songs"),
+        LanguageQuickChip("Malayalam", "Malayalam", "malayalam", "malayalam hits songs"),
+        LanguageQuickChip("Kannada", "Kannada", "kannada", "kannada hits songs"),
+        LanguageQuickChip("Punjabi", "Punjabi", "punjabi", "punjabi hits songs"),
+        LanguageQuickChip("Bengali", "Bengali", "bengali", "bengali hits songs"),
+        LanguageQuickChip("Marathi", "Marathi", "marathi", "marathi hits songs"),
+        LanguageQuickChip("Gujarati", "Gujarati", "gujarati", "gujarati hits songs")
+    )
+
+    // Ordered title keys per section matching all 49 canonical Search categories
+    private val orderedSectionKeys: Map<BrowseCategoryGroup, List<String>> = mapOf(
+        BrowseCategoryGroup.MOODS_AND_ACTIVITIES to listOf(
+            "Chill & Relax", "Chill", "On The Road", "Commute", "Pure Energy", "Energize",
+            "Feel Good", "Focus & Study", "Focus", "Gaming Beats", "Gaming",
+            "Party & Dance", "Party", "Love & Romance", "Romance", "Sad & Melancholy", "Sad",
+            "Night & Sleep", "Sleep", "Workout & Gym", "Workout", "Monsoon"
+        ).map(::normalizeTitleKey),
+        BrowseCategoryGroup.LANGUAGES to listOf(
+            "Tamil", "Telugu", "Malayalam", "Kannada", "Punjabi",
+            "Bengali", "Marathi", "Gujarati", "Haryanvi", "Bhojpuri"
+        ).map(::normalizeTitleKey),
+        BrowseCategoryGroup.GENRES to listOf(
+            "Bollywood & Desi", "Bollywood", "Hindi", "Pop", "Hip-Hop", "Rock",
+            "Indie", "Indie & Alternative", "Indian Pop", "Indian Indie", "Desi Hip-Hop",
+            "Dance & Electronic", "R&B & Soul", "Metal", "Jazz", "Folk & Acoustic"
+        ).map(::normalizeTitleKey),
+        BrowseCategoryGroup.CLASSICAL_AND_DEVOTIONAL to listOf(
+            "Classical", "Carnatic Classical", "Carnatic", "Hindustani Classical", "Hindustani",
+            "Ghazal / Sufi", "Ghazal", "Sufi", "Spiritual & Divine", "Devotional"
+        ).map(::normalizeTitleKey),
+        BrowseCategoryGroup.WORLD to listOf(
+            "Latin", "K-Pop", "J-Pop", "Arabic", "African", "Reggae & Caribbean", "Reggae",
+            "Country & Americana", "Country"
+        ).map(::normalizeTitleKey),
+        BrowseCategoryGroup.MORE to listOf(
+            "Decades", "Family"
+        ).map(::normalizeTitleKey)
+    )
+
+    // Distinct hue-bucketed palette pairs used to prevent adjacent same-hue neighbors in a 2-column grid
+    private val hueDistinctPalette: List<Pair<Long, Long>> = listOf(
+        0xFF0F766E to 0xFF134E4A, // Teal
+        0xFFDC2626 to 0xFF991B1B, // Crimson Red
+        0xFF1D4ED8 to 0xFF1E3A8A, // Royal Blue
+        0xFFD97706 to 0xFF92400E, // Amber Orange
+        0xFF7C3AED to 0xFF4C1D95, // Violet Purple
+        0xFF15803D to 0xFF14532D, // Emerald Green
+        0xFFDB2777 to 0xFF9D174D, // Rose Pink
+        0xFF475569 to 0xFF1E293B  // Cool Slate
+    )
+
+    internal fun hueFamilyOf(argb: Long): Int {
+        return when (argb) {
+            0xFFDC2626, 0xFFB91C1C, 0xFF991B1B, 0xFFE11D48 -> 0 // Red
+            0xFFEA580C, 0xFFE68A00, 0xFFF59E0B, 0xFFD97706, 0xFFB45309, 0xFF92400E -> 1 // Orange/Amber
+            0xFF15803D, 0xFF059669, 0xFF4D7C0F, 0xFF65A30D -> 2 // Green
+            0xFF00897B, 0xFF0D9488, 0xFF0F766E, 0xFF0891B2 -> 3 // Teal/Cyan
+            0xFF1D4ED8, 0xFF2563EB, 0xFF312E81, 0xFF4F46E5 -> 4 // Blue/Indigo
+            0xFF9333EA, 0xFF7E22CE, 0xFF7C3AED, 0xFFC026D3 -> 5 // Purple/Magenta
+            0xFFDB2777, 0xFFBE185D -> 6 // Pink
+            else -> 7 // Slate/Neutral
+        }
+    }
+
+    internal fun resolveCategoryGroup(id: String, title: String): BrowseCategoryGroup {
+        val normTitle = normalizeTitleKey(title)
+        val normId = normalizeTitleKey(id)
+        for ((group, keys) in orderedSectionKeys) {
+            if (keys.any { key -> normTitle == key || normId == key }) {
+                return group
+            }
+        }
+        return when {
+            normTitle.contains("carnatic") || normTitle.contains("hindustani") ||
+                normTitle.contains("ghazal") || normTitle.contains("sufi") ||
+                normTitle.contains("devotional") || normTitle.contains("spiritual") ||
+                normTitle.contains("classical") -> BrowseCategoryGroup.CLASSICAL_AND_DEVOTIONAL
+            normTitle.contains("monsoon") || normTitle.contains("mood") ||
+                normTitle.contains("chill") || normTitle.contains("workout") ||
+                normTitle.contains("sleep") || normTitle.contains("party") -> BrowseCategoryGroup.MOODS_AND_ACTIVITIES
+            normTitle.contains("decade") || normTitle.contains("family") ||
+                normTitle.contains("kids") -> BrowseCategoryGroup.MORE
+            else -> BrowseCategoryGroup.GENRES
+        }
+    }
+
+    private fun categorySortOrder(category: BrowseCategory, group: BrowseCategoryGroup): Int {
+        val keys = orderedSectionKeys[group].orEmpty()
+        val normTitle = normalizeTitleKey(category.title)
+        val normId = normalizeTitleKey(category.id)
+        val idx = keys.indexOfFirst { it == normTitle || it == normId }
+        return if (idx >= 0) idx else Int.MAX_VALUE
+    }
+
+    internal fun groupBrowseCategories(categories: List<BrowseCategory>): List<BrowseCategorySection> {
+        val grouped = categories.groupBy { resolveCategoryGroup(it.id, it.title) }
+        return BrowseCategoryGroup.entries.mapNotNull { group ->
+            val items = grouped[group].orEmpty()
+            if (items.isEmpty()) {
+                null
+            } else {
+                val ordered = items.sortedWith(
+                    compareBy({ categorySortOrder(it, group) }, { it.title.lowercase(Locale.ROOT) })
+                )
+                val recolored = assignNonAdjacentSectionPalettes(ordered)
+                BrowseCategorySection(group = group, categories = recolored)
+            }
+        }
+    }
+
+    /**
+     * Reassigns gradient palettes within a 2-column section only when a tile would share
+     * a hue family with its horizontal (left) or vertical (top) neighbor.
+     */
+    internal fun assignNonAdjacentSectionPalettes(categories: List<BrowseCategory>): List<BrowseCategory> {
+        val assigned = ArrayList<BrowseCategory>(categories.size)
+        val assignedHues = ArrayList<Int>(categories.size)
+        for (i in categories.indices) {
+            val item = categories[i]
+            val forbiddenHues = HashSet<Int>(2)
+            if (i % 2 == 1) forbiddenHues.add(assignedHues[i - 1])
+            if (i >= 2) forbiddenHues.add(assignedHues[i - 2])
+
+            val originalHue = hueFamilyOf(item.startColorHex)
+            val chosenPair = if (originalHue !in forbiddenHues) {
+                item.startColorHex to item.endColorHex
+            } else {
+                hueDistinctPalette.firstOrNull { hueFamilyOf(it.first) !in forbiddenHues }
+                    ?: hueDistinctPalette[i % hueDistinctPalette.size]
+            }
+            assigned.add(item.copy(startColorHex = chosenPair.first, endColorHex = chosenPair.second))
+            assignedHues.add(hueFamilyOf(chosenPair.first))
+        }
+        return assigned
+    }
+
+    internal fun resolveQuickChipCategory(
+        chip: LanguageQuickChip,
+        categories: List<BrowseCategory>
+    ): BrowseCategory {
+        val targetTitleKey = normalizeTitleKey(chip.targetCategoryTitle)
+        val targetIdKey = normalizeTitleKey(chip.targetCategoryId)
+        return categories.firstOrNull {
+            normalizeTitleKey(it.title) == targetTitleKey || normalizeTitleKey(it.id) == targetIdKey
+        } ?: BrowseCategory(
+            id = chip.targetCategoryId,
+            title = chip.targetCategoryTitle,
+            searchQuery = chip.fallbackQuery,
+            startColorHex = 0xFFDC2626,
+            endColorHex = 0xFF991B1B,
+            group = if (chip.targetCategoryId == "bollywood_desi") {
+                BrowseCategoryGroup.GENRES
+            } else {
+                BrowseCategoryGroup.LANGUAGES
+            }
+        )
+    }
+
     val curatedCategories: List<BrowseCategory> = listOf(
-        BrowseCategory("chill_relax", "Chill & Relax", "chill relax lofi music", 0xFF00897B, 0xFF00695C),
-        BrowseCategory("on_the_road", "On The Road", "road trip driving songs", 0xFF1D4ED8, 0xFF1E3A8A),
-        BrowseCategory("pure_energy", "Pure Energy", "high energy upbeat music", 0xFFE68A00, 0xFFB45309),
-        BrowseCategory("feel_good", "Feel Good", "feel good happy hits", 0xFFF59E0B, 0xFFD97706),
-        BrowseCategory("focus_study", "Focus & Study", "focus study instrumental lofi", 0xFF15803D, 0xFF166534),
-        BrowseCategory("gaming_beats", "Gaming Beats", "gaming beats electronic phonk", 0xFF059669, 0xFF047857),
-        BrowseCategory("party_dance", "Party & Dance", "party dance club hits", 0xFF9333EA, 0xFF6B21A8),
-        BrowseCategory("love_romance", "Love & Romance", "romantic love songs", 0xFFE11D48, 0xFF9F1239),
-        BrowseCategory("sad_melancholy", "Sad & Melancholy", "sad emotional heartbreak songs", 0xFF475569, 0xFF334155),
-        BrowseCategory("night_sleep", "Night & Sleep", "late night sleep ambient songs", 0xFF312E81, 0xFF1E1B4B),
-        BrowseCategory("workout_gym", "Workout & Gym", "workout gym motivation songs", 0xFFEA580C, 0xFF9A3412),
-        BrowseCategory("bollywood_desi", "Bollywood & Desi", "bollywood top hits hindi", 0xFFDC2626, 0xFF991B1B),
-        BrowseCategory("tamil", "Tamil", "tamil hits songs", 0xFFB91C1C, 0xFF7F1D1D),
-        BrowseCategory("malayalam", "Malayalam", "malayalam hits songs", 0xFF15803D, 0xFF14532D),
-        BrowseCategory("telugu", "Telugu", "telugu hits songs", 0xFFC026D3, 0xFF86198F),
-        BrowseCategory("punjabi", "Punjabi", "punjabi hits songs", 0xFFEA580C, 0xFFC2410C),
-        BrowseCategory("hip_hop", "Hip-Hop", "hip hop rap hits", 0xFFD97706, 0xFF92400E),
-        BrowseCategory("indie_alt", "Indie", "indie alternative songs", 0xFF4D7C0F, 0xFF365314),
-        BrowseCategory("pop", "Pop", "pop top hits", 0xFFDB2777, 0xFF9D174D),
-        BrowseCategory("k_pop", "K-Pop", "kpop hits", 0xFFBE185D, 0xFF831843),
-        BrowseCategory("rock", "Rock", "classic rock anthems", 0xFF991B1B, 0xFF450A0A),
-        BrowseCategory("classical", "Classical", "classical instrumental music", 0xFF1D4ED8, 0xFF1E40AF),
-        BrowseCategory("ghazal_sufi", "Ghazal / Sufi", "sufi ghazal songs", 0xFF0891B2, 0xFF155E75),
-        BrowseCategory("rnb_soul", "R&B & Soul", "rnb soul hits", 0xFF7E22CE, 0xFF581C87),
-        BrowseCategory("jazz", "Jazz", "smooth jazz instrumental", 0xFF92400E, 0xFF451A03),
-        BrowseCategory("spiritual_divine", "Spiritual & Divine", "devotional spiritual music", 0xFFEA580C, 0xFFC2410C)
+        BrowseCategory("chill_relax", "Chill & Relax", "chill relax lofi music", 0xFF00897B, 0xFF00695C, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("on_the_road", "On The Road", "road trip driving songs", 0xFF1D4ED8, 0xFF1E3A8A, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("pure_energy", "Pure Energy", "high energy upbeat music", 0xFFE68A00, 0xFFB45309, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("feel_good", "Feel Good", "feel good happy hits", 0xFFF59E0B, 0xFFD97706, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("focus_study", "Focus & Study", "focus study instrumental lofi", 0xFF15803D, 0xFF166534, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("gaming_beats", "Gaming Beats", "gaming beats electronic phonk", 0xFF059669, 0xFF047857, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("party_dance", "Party & Dance", "party dance club hits", 0xFF9333EA, 0xFF6B21A8, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("love_romance", "Love & Romance", "romantic love songs", 0xFFE11D48, 0xFF9F1239, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("sad_melancholy", "Sad & Melancholy", "sad emotional heartbreak songs", 0xFF475569, 0xFF334155, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("night_sleep", "Night & Sleep", "late night sleep ambient songs", 0xFF312E81, 0xFF1E1B4B, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("workout_gym", "Workout & Gym", "workout gym motivation songs", 0xFFEA580C, 0xFF9A3412, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("monsoon", "Monsoon", "monsoon rain songs", 0xFF0891B2, 0xFF155E75, group = BrowseCategoryGroup.MOODS_AND_ACTIVITIES),
+        BrowseCategory("tamil", "Tamil", "tamil hits songs", 0xFFB91C1C, 0xFF7F1D1D, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("telugu", "Telugu", "telugu hits songs", 0xFFC026D3, 0xFF86198F, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("malayalam", "Malayalam", "malayalam hits songs", 0xFF15803D, 0xFF14532D, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("kannada", "Kannada", "kannada hits songs", 0xFF1D4ED8, 0xFF1E40AF, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("punjabi", "Punjabi", "punjabi hits songs", 0xFFEA580C, 0xFFC2410C, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("bengali", "Bengali", "bengali hits songs", 0xFF0F766E, 0xFF134E4A, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("marathi", "Marathi", "marathi hits songs", 0xFFD97706, 0xFF92400E, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("gujarati", "Gujarati", "gujarati hits songs", 0xFF7C3AED, 0xFF4C1D95, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("haryanvi", "Haryanvi", "haryanvi hits songs", 0xFFDC2626, 0xFF991B1B, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("bhojpuri", "Bhojpuri", "bhojpuri hits songs", 0xFF059669, 0xFF064E3B, group = BrowseCategoryGroup.LANGUAGES),
+        BrowseCategory("bollywood_desi", "Bollywood & Desi", "bollywood top hits hindi", 0xFFDC2626, 0xFF991B1B, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("pop", "Pop", "pop top hits", 0xFFDB2777, 0xFF9D174D, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("hip_hop", "Hip-Hop", "hip hop rap hits", 0xFFD97706, 0xFF92400E, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("rock", "Rock", "classic rock anthems", 0xFF991B1B, 0xFF450A0A, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("indie_alt", "Indie", "indie alternative songs", 0xFF4D7C0F, 0xFF365314, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("indian_pop", "Indian Pop", "indian pop hits", 0xFFE11D48, 0xFF881337, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("indian_indie", "Indian Indie", "indian indie music", 0xFF0D9488, 0xFF115E59, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("desi_hip_hop", "Desi Hip-Hop", "desi hip hop rap", 0xFFB45309, 0xFF78350F, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("dance_electronic", "Dance & Electronic", "dance electronic edm hits", 0xFF7C3AED, 0xFF4C1D95, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("rnb_soul", "R&B & Soul", "rnb soul hits", 0xFF7E22CE, 0xFF581C87, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("metal", "Metal", "heavy metal rock hits", 0xFF475569, 0xFF1E293B, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("jazz", "Jazz", "smooth jazz instrumental", 0xFF92400E, 0xFF451A03, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("folk_acoustic", "Folk & Acoustic", "folk acoustic songs", 0xFF65A30D, 0xFF3F6212, group = BrowseCategoryGroup.GENRES),
+        BrowseCategory("classical", "Classical", "classical instrumental music", 0xFF1D4ED8, 0xFF1E40AF, group = BrowseCategoryGroup.CLASSICAL_AND_DEVOTIONAL),
+        BrowseCategory("carnatic_classical", "Carnatic Classical", "carnatic classical music", 0xFF0F766E, 0xFF134E4A, group = BrowseCategoryGroup.CLASSICAL_AND_DEVOTIONAL),
+        BrowseCategory("hindustani_classical", "Hindustani Classical", "hindustani classical music", 0xFFB45309, 0xFF78350F, group = BrowseCategoryGroup.CLASSICAL_AND_DEVOTIONAL),
+        BrowseCategory("ghazal_sufi", "Ghazal / Sufi", "sufi ghazal songs", 0xFF0891B2, 0xFF155E75, group = BrowseCategoryGroup.CLASSICAL_AND_DEVOTIONAL),
+        BrowseCategory("spiritual_divine", "Spiritual & Divine", "devotional spiritual music", 0xFFEA580C, 0xFFC2410C, group = BrowseCategoryGroup.CLASSICAL_AND_DEVOTIONAL),
+        BrowseCategory("latin", "Latin", "latin hits music", 0xFFDC2626, 0xFF991B1B, group = BrowseCategoryGroup.WORLD),
+        BrowseCategory("k_pop", "K-Pop", "kpop hits", 0xFFBE185D, 0xFF831843, group = BrowseCategoryGroup.WORLD),
+        BrowseCategory("j_pop", "J-Pop", "jpop hits", 0xFF2563EB, 0xFF1E3A8A, group = BrowseCategoryGroup.WORLD),
+        BrowseCategory("arabic", "Arabic", "arabic music hits", 0xFFD97706, 0xFF92400E, group = BrowseCategoryGroup.WORLD),
+        BrowseCategory("african", "African", "african afrobeats music", 0xFF15803D, 0xFF14532D, group = BrowseCategoryGroup.WORLD),
+        BrowseCategory("reggae_caribbean", "Reggae & Caribbean", "reggae caribbean music", 0xFF65A30D, 0xFF365314, group = BrowseCategoryGroup.WORLD),
+        BrowseCategory("country_americana", "Country & Americana", "country americana music", 0xFF92400E, 0xFF451A03, group = BrowseCategoryGroup.WORLD),
+        BrowseCategory("decades", "Decades", "retro 90s 2000s hits", 0xFF4F46E5, 0xFF312E81, group = BrowseCategoryGroup.MORE),
+        BrowseCategory("family", "Family", "family kids songs", 0xFF059669, 0xFF047857, group = BrowseCategoryGroup.MORE)
     )
 
     private val _categories = MutableStateFlow(curatedCategories)
@@ -494,7 +700,8 @@ object MeowsicBrowseCategories {
                         startColorHex = startColor,
                         endColorHex = endColor,
                         thumbnailUrl = "",
-                        params = params
+                        params = params,
+                        group = resolveCategoryGroup(id, displayTitle)
                     )
                 )
             }
@@ -677,14 +884,14 @@ object MeowsicBrowseCategories {
 
     private fun normalizeTitleKey(raw: String): String {
         return raw.lowercase(Locale.US)
-            .replace("&", "and")
-            .replace("r and b", "rnb")
             .replace("r&b", "rnb")
+            .replace("r and b", "rnb")
+            .replace("&", "and")
             .replace(Regex("[^a-z0-9]"), "")
             .let { key ->
                 // Normalize slight wording variants
                 when (key) {
-                    "randsoul", "rbsoul" -> "rnbsoul"
+                    "randsoul", "rbsoul", "rnbandsoul" -> "rnbsoul"
                     "indieandalternative" -> "indiealternative"
                     "danceandelectronic" -> "danceelectronic"
                     "folkandacoustic" -> "folkacoustic"
@@ -748,7 +955,11 @@ object MeowsicBrowseCategories {
                             startColorHex = obj.optLong("startColorHex", 0xFF1D4ED8),
                             endColorHex = obj.optLong("endColorHex", 0xFF1E3A8A),
                             thumbnailUrl = obj.optString("thumbnailUrl", ""),
-                            params = obj.optString("params", "")
+                            params = obj.optString("params", ""),
+                            group = obj.optString("group", "")
+                                .takeIf { it.isNotBlank() }
+                                ?.let { saved -> BrowseCategoryGroup.entries.firstOrNull { it.name == saved } }
+                                ?: resolveCategoryGroup(id, title)
                         )
                     )
                 }
@@ -777,6 +988,7 @@ object MeowsicBrowseCategories {
                         put("endColorHex", category.endColorHex)
                         put("thumbnailUrl", category.thumbnailUrl)
                         put("params", category.params)
+                        put("group", category.group.name)
                     }
                 )
             }
