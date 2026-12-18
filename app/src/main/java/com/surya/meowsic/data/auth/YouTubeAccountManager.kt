@@ -28,8 +28,11 @@ data class YouTubeAccountInfo(
     val accountName: String = "",
     val channelHandle: String = "",
     val avatarUrl: String = "",
-    val cookie: String = ""
-)
+    val cookie: String = "",
+    val libraryId: String = ""
+) {
+    val scopeKey get() = if (isLoggedIn) "synced:" + channelHandle.ifBlank { libraryId } + ":" else ""
+}
 
 data class SyncedYouTubePlaylist(
     val browseId: String,
@@ -44,6 +47,7 @@ object YouTubeAccountManager {
     private const val KEY_LEGACY_COOKIE = "yt_cookie"
     private const val KEY_NAME = "yt_account_name"
     private const val KEY_HANDLE = "yt_channel_handle"
+    private const val KEY_LIBRARY_ID = "library_account_id"
     private const val KEY_AVATAR = "yt_avatar_url"
     private const val YTM_ORIGIN = "https://music.youtube.com"
 
@@ -86,7 +90,11 @@ object YouTubeAccountManager {
         }
 
         if (cookie.isNotBlank() && extractSapisid(cookie) != null) {
+            val libraryId = prefs.getString(KEY_LIBRARY_ID, null) ?: java.util.UUID.randomUUID().toString().also {
+                prefs.edit().putString(KEY_LIBRARY_ID, it).apply()
+            }
             _accountState.value = YouTubeAccountInfo(
+                libraryId = libraryId,
                 isLoggedIn = true,
                 accountName = prefs.getString(KEY_NAME, "YouTube Account").orEmpty(),
                 channelHandle = prefs.getString(KEY_HANDLE, "").orEmpty(),
@@ -120,7 +128,9 @@ object YouTubeAccountManager {
         val encryptedCookie = KeystoreCrypto.encrypt(cookie) ?: return false
         val profile = fetchAccountProfile(cookie, client)
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val libraryId = java.util.UUID.randomUUID().toString()
         prefs.edit()
+            .putString(KEY_LIBRARY_ID, libraryId)
             .putString(KEY_COOKIE_ENC, encryptedCookie)
             .remove(KEY_LEGACY_COOKIE)
             .putString(KEY_NAME, profile.first)
@@ -128,7 +138,9 @@ object YouTubeAccountManager {
             .putString(KEY_AVATAR, profile.third)
             .apply()
 
+        _syncedPlaylists.value = emptyList()
         _accountState.value = YouTubeAccountInfo(
+            libraryId = libraryId,
             isLoggedIn = true,
             accountName = profile.first,
             channelHandle = profile.second,
@@ -145,8 +157,8 @@ object YouTubeAccountManager {
             .edit().clear().apply()
         KeystoreCrypto.clearKey()
         MeowsicQueryClient.clearAll()
-        _accountState.value = YouTubeAccountInfo()
         _syncedPlaylists.value = emptyList()
+        _accountState.value = YouTubeAccountInfo()
         _isSyncingPlaylists.value = false
         clearWebViewSessionData()
     }
@@ -186,6 +198,7 @@ object YouTubeAccountManager {
             _syncedPlaylists.value = emptyList()
             return@withContext
         }
+        val syncingAccount = _accountState.value
         val headers = getAuthHeaders()
         if (headers.isEmpty()) {
             _syncedPlaylists.value = emptyList()
@@ -222,7 +235,7 @@ object YouTubeAccountManager {
                 }
             }.getOrNull()
 
-            if (parsed != null) {
+            if (parsed != null && syncingAccount == _accountState.value) {
                 _syncedPlaylists.value = parsed
             }
         } finally {

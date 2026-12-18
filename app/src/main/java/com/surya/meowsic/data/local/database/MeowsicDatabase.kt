@@ -2,6 +2,9 @@ package com.surya.meowsic.data.local.database
 
 import android.content.Context
 import androidx.room.Database
+import com.surya.meowsic.data.local.dao.CollectionDao
+import com.surya.meowsic.data.local.dao.CollectionRecord
+import com.surya.meowsic.data.local.dao.ListeningDay
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
@@ -19,13 +22,16 @@ import com.surya.meowsic.data.local.entities.SongEntity
         SongEntity::class,
         LikedSongEntity::class,
         PlaylistEntity::class,
-        PlaylistSongEntity::class
+        PlaylistSongEntity::class,
+        CollectionRecord::class,
+        ListeningDay::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class MeowsicDatabase : RoomDatabase() {
 
+    abstract fun collectionDao(): CollectionDao
     abstract fun songDao(): SongDao
     abstract fun likedSongDao(): LikedSongDao
     abstract fun playlistDao(): PlaylistDao
@@ -69,6 +75,25 @@ abstract class MeowsicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE collections (
+                        'key' TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL,
+                        artwork TEXT NOT NULL, creator TEXT NOT NULL, savedAt INTEGER NOT NULL,
+                        lastPlayed INTEGER NOT NULL, pinnedAt INTEGER NOT NULL, trackIds TEXT NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE listening (
+                        day INTEGER NOT NULL, mediaId TEXT NOT NULL, title TEXT NOT NULL,
+                        artist TEXT NOT NULL, artwork TEXT NOT NULL, elapsed INTEGER NOT NULL,
+                        plays INTEGER NOT NULL, PRIMARY KEY(day, mediaId)
+                    )
+                """.trimIndent())
+            }
+        }
+
         @Volatile
         private var INSTANCE: MeowsicDatabase? = null
 
@@ -85,7 +110,7 @@ abstract class MeowsicDatabase : RoomDatabase() {
                 DATABASE_NAME
             )
             // No fallbackToDestructiveMigration - all schema changes use explicit non-destructive Migrations
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
         }
     }
