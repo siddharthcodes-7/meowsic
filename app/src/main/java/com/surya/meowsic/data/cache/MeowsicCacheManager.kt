@@ -1,6 +1,7 @@
 package com.surya.meowsic.data.cache
 
 import android.content.Context
+import com.surya.meowsic.service.ServiceQueueSnapshot
 import com.surya.meowsic.domain.Song
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +28,12 @@ data class CachedHomeFeed(
     val timestampMs: Long
 )
 
+internal fun playbackWindow(queue: List<Song>, index: Int): Pair<List<Song>, Int> {
+    if (index !in queue.indices) return emptyList<Song>() to -1
+    val start = (index - 20).coerceIn(0, (queue.size - 50).coerceAtLeast(0))
+    return queue.subList(start, minOf(queue.size, start + 50)) to (index - start)
+}
+
 object MeowsicCacheManager {
     private const val PREFS_NAME = "meowsic_persistent_store"
     private const val HOME_CACHE_FILE = "meowsic_home_feed_cache_v2.json"
@@ -37,24 +44,35 @@ object MeowsicCacheManager {
     private const val KEY_LAST_INDEX = "last_index"
     private const val KEY_CHART_COUNTRY = "chart_country"
 
+    fun saveQueue(context: Context, snapshot: ServiceQueueSnapshot) {
+        if (snapshot.podcast) return
+        val (queue, index) = playbackWindow(snapshot.queue, snapshot.currentIndex)
+        val song = queue.getOrNull(index) ?: return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LAST_SONG_JSON, songToJson(song).toString())
+            .putString(KEY_LAST_QUEUE_JSON, songsToJsonArray(queue).toString())
+            .putInt(KEY_LAST_INDEX, index)
+            .putString("repeat_mode", snapshot.repeatModeName)
+            .putString("queue_source", snapshot.source)
+            .putBoolean("shuffle", snapshot.isShuffle)
+            .apply()
+    }
+
+    fun restoredQueue(context: Context): ServiceQueueSnapshot {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val (song, queue, index) = getLastPlaybackState(context)
+        if (song == null) return ServiceQueueSnapshot()
+        val valid = queue.getOrNull(index)?.id == song.id
+        return ServiceQueueSnapshot(
+            if (valid) queue else listOf(song), if (valid) index else 0,
+            prefs.getString("repeat_mode", "OFF") ?: "OFF", prefs.getBoolean("shuffle", false),
+            source = prefs.getString("queue_source", null)
+        )
+    }
+
     @Synchronized
-    fun recordSongPlayed(
-        context: Context,
-        song: Song,
-        queue: List<Song> = emptyList(),
-        currentIndex: Int = 0
-    ) {
+    fun recordSongPlayed(context: Context, song: Song) {
         runCatching {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val safeQueue = if (queue.isNotEmpty()) queue.take(50) else listOf(song)
-            val safeIdx = currentIndex.coerceIn(0, (safeQueue.size - 1).coerceAtLeast(0))
-
-            prefs.edit()
-                .putString(KEY_LAST_SONG_JSON, songToJson(song).toString())
-                .putString(KEY_LAST_QUEUE_JSON, songsToJsonArray(safeQueue).toString())
-                .putInt(KEY_LAST_INDEX, safeIdx)
-                .apply()
-
             val tasteObj = readTasteJson(context)
             val recentArr = tasteObj.optJSONArray("recentlyPlayed") ?: JSONArray()
             val currentRecent = jsonArrayToSongs(recentArr).toMutableList()
@@ -133,6 +151,34 @@ object MeowsicCacheManager {
             }
             list
         }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun removeRecentSearchQuery(context: Context, query: String) {
+        val target = query.trim()
+        if (target.isBlank()) return
+        runCatching {
+            val tasteObj = readTasteJson(context)
+            val arr = tasteObj.optJSONArray("recentQueries") ?: return
+            val kept = JSONArray()
+            for (i in 0 until arr.length()) {
+                val q = arr.optString(i)
+                if (q.isNotBlank() && !q.equals(target, ignoreCase = true)) {
+                    kept.put(q)
+                }
+            }
+            tasteObj.put("recentQueries", kept)
+            writeTasteJson(context, tasteObj)
+        }
+    }
+
+    @Synchronized
+    fun clearRecentSearchQueries(context: Context) {
+        runCatching {
+            val tasteObj = readTasteJson(context)
+            tasteObj.put("recentQueries", JSONArray())
+            writeTasteJson(context, tasteObj)
+        }
     }
 
     fun getLastPlaybackState(context: Context): Triple<Song?, List<Song>, Int> {
