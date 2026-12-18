@@ -58,12 +58,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -93,11 +91,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -108,6 +108,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -127,6 +128,8 @@ import com.surya.meowsic.data.preferences.MeowsicAppearancePrefs
 import com.surya.meowsic.data.update.MeowsicRemoteCheckResult
 import com.surya.meowsic.data.update.MeowsicUpdateManager
 import com.surya.meowsic.data.update.MeowsicUpdateNotifier
+import com.surya.meowsic.podcast.PodcastScreen
+import com.surya.meowsic.podcast.toPlayableSong
 import com.surya.meowsic.presentation.components.LocalMeowsicTrackActionSheetHost
 import com.surya.meowsic.presentation.components.MeowsicAnnouncementDialog
 import com.surya.meowsic.presentation.components.MeowsicMorphingDockLayout
@@ -136,7 +139,9 @@ import com.surya.meowsic.presentation.components.MeowsicTrackActionSheetOverlay
 import com.surya.meowsic.presentation.components.MeowsicUpdateDialog
 import com.surya.meowsic.presentation.components.meowsicFoldedCircle
 import com.surya.meowsic.presentation.components.meowsicUnfoldingTabs
+import com.surya.meowsic.presentation.home.CircularArtistUi
 import com.surya.meowsic.presentation.home.HomeScreen
+import com.surya.meowsic.presentation.home.HomeViewModel
 import com.surya.meowsic.presentation.home.MeowsicSettingsIcon
 import com.surya.meowsic.presentation.library.LibraryScreen
 import com.surya.meowsic.presentation.library.LibraryViewModel
@@ -158,6 +163,7 @@ import com.surya.meowsic.ui.glass.liquidInteractivePress
 import com.surya.meowsic.ui.theme.BarSize
 import com.surya.meowsic.ui.theme.Glass
 import com.surya.meowsic.ui.theme.LocalMeowsicDarkTheme
+import com.surya.meowsic.ui.theme.LocalMeowsicGlassVariant
 import com.surya.meowsic.ui.theme.LocalMeowsicMonochromeTheme
 import com.surya.meowsic.ui.theme.MeowsicNavTokens
 import com.surya.meowsic.ui.theme.MeowsicTheme
@@ -175,19 +181,13 @@ import kotlin.math.roundToInt
 @Stable
 class MeowsicHomeChromeBridge {
     var showFloatingTopBar by mutableStateOf(true)
+    var currentRoute by mutableStateOf<String?>(null)
     var onOpenProfile: () -> Unit by mutableStateOf({})
     var onOpenSettings: () -> Unit by mutableStateOf({})
 }
 
-@Stable
-class MeowsicLibraryChromeBridge {
-    var showFloatingTopBar by mutableStateOf(true)
-    var isInTogetherRoom by mutableStateOf(false)
-    var onOpenTogether: () -> Unit by mutableStateOf({})
-    var onOpenCreatePlaylist: () -> Unit by mutableStateOf({})
-}
-
 class MainActivity : ComponentActivity() {
+    private var widgetDestination by mutableStateOf<String?>(null)
     private var openUpdateTrigger by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -211,7 +211,8 @@ class MainActivity : ComponentActivity() {
                 isMonochrome = isMonochrome,
                 colorSchemeOverride = resolvedColorScheme
             ) {
-                MeowsicApp(openUpdateTrigger = openUpdateTrigger)
+                MeowsicApp(openUpdateTrigger = openUpdateTrigger, widgetDestination = widgetDestination,
+                    consumeDestination = { widgetDestination = null })
             }
         }
     }
@@ -223,6 +224,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleUpdateIntent(intent: Intent?) {
+        if (intent?.action == com.surya.meowsic.widget.MeowsicWidgetActions.ACTION_OPEN_APP) {
+            widgetDestination = intent.getStringExtra("destination")
+            intent.action = null
+        }
         if (intent?.getBooleanExtra(MeowsicUpdateNotifier.EXTRA_OPEN_UPDATE, false) == true) {
             intent.removeExtra(MeowsicUpdateNotifier.EXTRA_OPEN_UPDATE)
             openUpdateTrigger++
@@ -241,10 +246,13 @@ private const val TAB_SLIDE_MS = 320
 @Composable
 fun MeowsicApp(
     searchViewModel: SearchViewModel = viewModel(),
+    widgetDestination: String? = null,
+    consumeDestination: () -> Unit = {},
     openUpdateTrigger: Int = 0
 ) {
     val context = LocalContext.current
     val libraryViewModel: LibraryViewModel = viewModel()
+    val homeViewModel: HomeViewModel = viewModel()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val compactNavMode by MeowsicAppearancePrefs.compactNavMode.collectAsState()
 
@@ -253,11 +261,13 @@ fun MeowsicApp(
     val isFullScreenOpen by searchViewModel.isFullScreenOpen.collectAsState()
     val errorMessage by searchViewModel.errorMessage.collectAsState()
     val liquidGlassEnabled by MeowsicGlassPreferences.enabled.collectAsState()
+    val glassVariant by MeowsicGlassPreferences.glassVariant.collectAsState()
     val trackActionSheetController = remember { MeowsicTrackActionSheetController() }
     val homeChrome = remember { MeowsicHomeChromeBridge() }
-    val libraryChrome = remember { MeowsicLibraryChromeBridge() }
     val accountState by YouTubeAccountManager.accountState.collectAsState()
     val searchQuery by searchViewModel.searchQuery.collectAsState()
+    val isSearchFocused by searchViewModel.isSearchFocused.collectAsState()
+    var isSearchSeeAllOpen by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -286,7 +296,7 @@ fun MeowsicApp(
     }
 
     val handleTabClick: (Int) -> Unit = { index ->
-        val targetIndex = index.coerceIn(0, 2)
+        val targetIndex = index.coerceIn(0, 3)
         tabTimingTracker.onTapUp(targetIndex)
         if (areAnimationsDisabled(context)) {
             tabThumbState.snapTo(targetIndex, scope)
@@ -294,11 +304,24 @@ fun MeowsicApp(
         } else {
             tabTimingTracker.onAnimStart(targetIndex)
             tabThumbState.triggerSelect(targetIndex, scope)
-            scope.launch {
-                withFrameNanos { }
-                selectedTab = targetIndex
-            }
+            selectedTab = targetIndex
         }
+    }
+
+    var requestedLibrary by remember { mutableStateOf<String?>(null) }
+    var libraryRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(widgetDestination) {
+        val destination = widgetDestination ?: return@LaunchedEffect
+        when {
+            destination == "library" || destination == "favourites" || destination.startsWith("local:") -> {
+                requestedLibrary = destination
+                libraryRequest++
+                searchViewModel.closeFullScreen()
+                handleTabClick(3)
+            }
+            destination == "player" -> if (currentSong != null) searchViewModel.openFullScreen()
+        }
+        consumeDestination()
     }
 
     LaunchedEffect(selectedTab) {
@@ -396,10 +419,6 @@ fun MeowsicApp(
         }
     }
 
-    BackHandler(enabled = isFullScreenOpen) {
-        searchViewModel.closeFullScreen()
-    }
-
     GlassBackdrop(
         thumbnailUrl = currentSong?.thumbnailUrl,
         isPlaying = isPlaying
@@ -408,9 +427,14 @@ fun MeowsicApp(
 
         CompositionLocalProvider(
             LocalMeowsicLiquidGlassEnabled provides liquidGlassEnabled,
+            LocalMeowsicGlassVariant provides glassVariant,
             LocalMeowsicTrackActionSheetHost provides trackActionSheetController
         ) {
             // Sibling 1: Main Tab Screens (only screen content recorded into the single shared backdrop)
+            // Lowest-priority back handler: idle Search, idle Podcast, or root Library switches to Home
+            BackHandler(enabled = selectedTab != 0 && !isFullScreenOpen) {
+                handleTabClick(0)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -422,17 +446,14 @@ fun MeowsicApp(
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        val forward = targetState > initialState
-                        (slideInHorizontally(
-                            animationSpec = tween(durationMillis = TAB_SLIDE_MS, easing = TabSlideEasing),
-                            initialOffsetX = { fullWidth -> if (forward) fullWidth else -fullWidth }
-                        ) + fadeIn(animationSpec = tween(durationMillis = 220)))
-                            .togetherWith(
-                                slideOutHorizontally(
-                                    animationSpec = tween(durationMillis = TAB_SLIDE_MS, easing = TabSlideEasing),
-                                    targetOffsetX = { fullWidth -> if (forward) -fullWidth else fullWidth }
-                                ) + fadeOut(animationSpec = tween(durationMillis = 200))
-                            ) using SizeTransform(clip = true)
+                        val goingRight = targetState > initialState
+                        (fadeIn(tween(220)) + slideInHorizontally(tween(240)) {
+                            if (goingRight) it / 4 else -it / 4
+                        }).togetherWith(
+                            fadeOut(tween(180)) + slideOutHorizontally(tween(240)) {
+                                if (goingRight) -it / 4 else it / 4
+                            }
+                        )
                     },
                     label = "mainTabSlideTransition"
                 ) { tabIndex ->
@@ -449,18 +470,40 @@ fun MeowsicApp(
                                     homeChrome = homeChrome,
                                     listState = homeListState,
                                     onNavigateToSearch = { handleTabClick(1) },
-                                    onNavigateToLibrary = { handleTabClick(2) }
+                                    onNavigateToLibrary = { handleTabClick(3) }
                                 )
                                 1 -> SearchScreen(
                                     viewModel = searchViewModel,
                                     libraryViewModel = libraryViewModel,
-                                    idleListState = searchListState
+                                    idleListState = searchListState,
+                                    onSeeAllOpenChanged = { isSearchSeeAllOpen = it }
                                 )
-                                2 -> LibraryScreen(
-                                    searchViewModel = searchViewModel,
-                                    libraryChrome = libraryChrome,
-                                    listState = libraryListState
+                                2 -> PodcastScreen(
+                                    onPlayEpisode = { episode, showQueue ->
+                                        val episodeSong = episode.toPlayableSong()
+                                        val queueSongs = if (showQueue.isNotEmpty()) {
+                                            showQueue.map { it.toPlayableSong() }
+                                        } else {
+                                            listOf(episodeSong)
+                                        }
+                                        val startIdx = queueSongs.indexOfFirst { it.id == episodeSong.id }.coerceAtLeast(0)
+                                        searchViewModel.playSong(
+                                            song = episodeSong,
+                                            playlist = queueSongs,
+                                            startIndex = startIdx,
+                                            preservePlaylistContext = false,
+                                            recordToMusicHistory = false
+                                        )
+                                    }
                                 )
+                                3 -> key(libraryRequest) {
+                                    LibraryScreen(
+                                        searchViewModel = searchViewModel,
+                                        listState = libraryListState,
+                                        initialCollection = requestedLibrary
+                                    )
+                                    LaunchedEffect(libraryRequest) { requestedLibrary = null }
+                                }
                             }
                         }
                     }
@@ -477,17 +520,10 @@ fun MeowsicApp(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth(),
                     transitionSpec = {
-                        val forward = targetState > initialState
-                        (slideInHorizontally(
-                            animationSpec = tween(durationMillis = TAB_SLIDE_MS, easing = TabSlideEasing),
-                            initialOffsetX = { fullWidth -> if (forward) fullWidth else -fullWidth }
-                        ) + fadeIn(animationSpec = tween(durationMillis = 220)))
+                        fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
                             .togetherWith(
-                                slideOutHorizontally(
-                                    animationSpec = tween(durationMillis = TAB_SLIDE_MS, easing = TabSlideEasing),
-                                    targetOffsetX = { fullWidth -> if (forward) -fullWidth else fullWidth }
-                                ) + fadeOut(animationSpec = tween(durationMillis = 200))
-                            ) using SizeTransform(clip = true)
+                                fadeOut(animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing))
+                            )
                     },
                     label = "topGlassChromeTransition"
                 ) { tabIndex ->
@@ -501,39 +537,41 @@ fun MeowsicApp(
                                 onSearchClick = { handleTabClick(1) }
                             )
                         }
-                        1 -> MeowsicSearchTopGlassBar(
-                            backdrop = sharedBackdrop,
-                            query = searchQuery,
-                            onQueryChange = { searchViewModel.onSearchQueryChanged(it) },
-                            onSearch = {
-                                focusManager.clearFocus()
-                                searchViewModel.clearSuggestions()
-                                searchViewModel.searchYouTube(searchQuery)
-                            },
-                            onVoiceClick = {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(
-                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                    )
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Search Music, Artists, Albums...")
-                                }
-                                runCatching {
-                                    voiceSearchLauncher.launch(intent)
-                                }.onFailure {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Voice search is unavailable on this device")
-                                    }
-                                }
-                            },
-                            onClear = { searchViewModel.onSearchQueryChanged("") }
-                        )
-                        2 -> if (libraryChrome.showFloatingTopBar) {
-                            MeowsicLibraryTopGlassBar(
+                        1 -> if (!isSearchSeeAllOpen) {
+                            MeowsicSearchTopGlassBar(
                                 backdrop = sharedBackdrop,
-                                badgeVisible = libraryChrome.isInTogetherRoom,
-                                onTogetherClick = libraryChrome.onOpenTogether,
-                                onAddClick = libraryChrome.onOpenCreatePlaylist
+                                query = searchQuery,
+                                isFocused = isSearchFocused,
+                                onFocusChanged = { focused -> searchViewModel.setSearchFocused(focused) },
+                                onCancelClick = {
+                                    focusManager.clearFocus()
+                                    searchViewModel.setSearchFocused(false)
+                                    searchViewModel.onSearchQueryChanged("")
+                                },
+                                onQueryChange = { searchViewModel.onSearchQueryChanged(it) },
+                                onSearch = {
+                                    focusManager.clearFocus()
+                                    searchViewModel.setSearchFocused(false)
+                                    searchViewModel.clearSuggestions()
+                                    searchViewModel.searchYouTube(searchQuery)
+                                },
+                                onVoiceClick = {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(
+                                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                        )
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Search Music, Artists, Albums...")
+                                    }
+                                    runCatching {
+                                        voiceSearchLauncher.launch(intent)
+                                    }.onFailure {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Voice search is unavailable on this device")
+                                        }
+                                    }
+                                },
+                                onClear = { searchViewModel.onSearchQueryChanged("") }
                             )
                         }
                     }
@@ -544,7 +582,7 @@ fun MeowsicApp(
             val showCollapsedSingleRow = isBottomDockCollapsed && currentSong != null
 
             AnimatedVisibility(
-                visible = !isFullScreenOpen,
+                visible = !isFullScreenOpen && homeChrome.currentRoute != "spotify_login",
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = slideInVertically(
                     initialOffsetY = { it },
@@ -620,6 +658,10 @@ fun MeowsicApp(
             )
 
             // Sibling 3: Meowsic Unified FullScreenPlayer Sheet Overlay
+            // Registered after tabs (so it beats Search/Podcast/Library) and respects TrackActionSheet above
+            BackHandler(enabled = isFullScreenOpen && activeTrackSheet == null) {
+                searchViewModel.closeFullScreen()
+            }
             AnimatedVisibility(
                 visible = isFullScreenOpen && currentSong != null,
                 modifier = Modifier.fillMaxSize(),
@@ -638,7 +680,25 @@ fun MeowsicApp(
                 key(fullScreenOpenGeneration) {
                     FullScreenPlayer(
                         viewModel = searchViewModel,
-                        onDismiss = { searchViewModel.closeFullScreen() }
+                        onDismiss = { searchViewModel.closeFullScreen() },
+                        onOpenArtist = { name, channelId, thumbUrl ->
+                            searchViewModel.closeFullScreen()
+                            if (!channelId.isNullOrBlank() && channelId.startsWith("UC")) {
+                                handleTabClick(0)
+                                homeViewModel.openArtist(
+                                    CircularArtistUi(
+                                        id = channelId,
+                                        name = name,
+                                        avatarUrl = thumbUrl.orEmpty()
+                                    )
+                                )
+                            } else {
+                                handleTabClick(1)
+                                searchViewModel.onSearchQueryChanged(name)
+                                searchViewModel.clearSuggestions()
+                                searchViewModel.searchYouTube(name)
+                            }
+                        }
                     )
                 }
             }
@@ -701,11 +761,14 @@ fun MeowsicThreeTabGlassBar(
     val barShape = RoundedCornerShape(percent = 50)
     val activeAccent = if (isMonochrome) MaterialTheme.colorScheme.onSurface else MeowsicNavTokens.AppleRed
 
-    val items = remember {
+    val podcastIcon = ImageVector.vectorResource(R.drawable.ic_meowsic_podcast)
+    val libraryIcon = ImageVector.vectorResource(R.drawable.ic_meowsic_library)
+    val items = remember(podcastIcon, libraryIcon) {
         listOf(
             NavItemUi("Home", Icons.Rounded.Home, Icons.Outlined.Home),
             NavItemUi("Search", Icons.Rounded.Search, Icons.Rounded.Search),
-            NavItemUi("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
+            NavItemUi("Podcast", podcastIcon, podcastIcon),
+            NavItemUi("Library", libraryIcon, libraryIcon),
         )
     }
 
@@ -890,6 +953,9 @@ private fun MeowsicHomeTopGlassBar(
 private fun MeowsicSearchTopGlassBar(
     backdrop: Backdrop,
     query: String,
+    isFocused: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    onCancelClick: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onVoiceClick: () -> Unit,
@@ -955,7 +1021,9 @@ private fun MeowsicSearchTopGlassBar(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onFocusChanged(it.isFocused) }
                 )
             }
 
@@ -974,7 +1042,18 @@ private fun MeowsicSearchTopGlassBar(
             }
         }
 
-        if (query.isBlank()) {
+        if (isFocused && query.isBlank()) {
+            Text(
+                text = "Cancel",
+                color = Color(0xFFFF3B57),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onCancelClick)
+                    .padding(horizontal = 6.dp, vertical = 10.dp)
+            )
+        } else if (query.isBlank()) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -993,87 +1072,6 @@ private fun MeowsicSearchTopGlassBar(
                     contentDescription = "Voice search",
                     tint = primaryInk,
                     modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MeowsicLibraryTopGlassBar(
-    backdrop: Backdrop,
-    badgeVisible: Boolean,
-    onTogetherClick: () -> Unit,
-    onAddClick: () -> Unit,
-) {
-    val isDark = LocalMeowsicDarkTheme.current
-    val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
-    val primaryInk = if (isDark) MeowsicNavTokens.TextPrimary else MeowsicNavTokens.LightTextPrimary
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "Library",
-            color = primaryInk,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.5).sp
-        )
-        Spacer(Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .liquidGlassIconButton(
-                        backdrop = backdrop,
-                        enabled = liquidGlassEnabled,
-                        isDark = isDark,
-                    )
-                    .liquidInteractivePress(enabled = liquidGlassEnabled)
-                    .clip(CircleShape)
-                    .clickable(onClick = onTogetherClick),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Groups,
-                    contentDescription = "Play Together",
-                    tint = primaryInk,
-                    modifier = Modifier.size(21.dp)
-                )
-                if (badgeVisible) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 8.dp, bottom = 8.dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF34D399))
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .liquidGlassIconButton(
-                        backdrop = backdrop,
-                        enabled = liquidGlassEnabled,
-                        isDark = isDark,
-                    )
-                    .liquidInteractivePress(enabled = liquidGlassEnabled)
-                    .clip(CircleShape)
-                    .clickable(onClick = onAddClick),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "New Playlist",
-                    tint = primaryInk,
-                    modifier = Modifier.size(22.dp)
                 )
             }
         }
