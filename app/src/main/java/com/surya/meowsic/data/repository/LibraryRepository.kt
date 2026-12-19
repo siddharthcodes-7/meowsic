@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.File
 
+internal fun playlistCoverUrls(urls: Sequence<String>): List<String> =
+    urls.filter { it.isNotBlank() }.distinct().take(4).toList()
+
 class LibraryRepository(private val db: MeowsicDatabase) {
 
     private val likedSongDao = db.likedSongDao()
@@ -52,7 +55,7 @@ class LibraryRepository(private val db: MeowsicDatabase) {
             thumbnails
                 .groupBy { it.playlistId }
                 .mapValues { (_, items) ->
-                    items.map { it.thumbnailUrl }.take(4)
+                    playlistCoverUrls(items.asSequence().map { it.thumbnailUrl })
                 }
         }
 
