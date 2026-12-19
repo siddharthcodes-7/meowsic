@@ -18,6 +18,7 @@ class MeowsicApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        com.surya.meowsic.widget.MeowsicWidgetManager.refresh(this)
         MeowsicFeedQualityFilter.init(this)
         MeowsicRecommendationEngine.init(this)
         YouTubeStreamResolver.initialize()

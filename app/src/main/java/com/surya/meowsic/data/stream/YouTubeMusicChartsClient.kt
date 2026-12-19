@@ -599,33 +599,37 @@ object YouTubeMusicChartsClient {
         if (cleanId.isBlank()) return emptyList()
 
         return runCatching {
-            val bodyJson = JSONObject().apply {
-                put(
-                    "context",
-                    JSONObject().apply {
-                        put(
-                            "client",
-                            JSONObject().apply {
-                                put("clientName", CLIENT_NAME)
-                                put("clientVersion", CLIENT_VERSION)
-                                put("gl", countryCode)
-                                put("hl", "en")
-                            }
-                        )
-                    }
-                )
-                put("videoId", cleanId)
-                put("playlistId", "RDAMVM$cleanId")
-                put("enablePersistentPlaylistPanel", true)
-                put("isAudioOnly", true)
-            }
-
+            val bodyJson = radioBody(cleanId, countryCode)
             val responseText = postInnerTube(NEXT_URL, bodyJson) ?: return emptyList()
             val root = JSONObject(responseText)
-            val songs = mutableListOf<Song>()
-            collectRadioPanelSongsRecursive(root, songs)
-            songs.distinctBy { it.id }
+            radioItems(root).mapNotNull(::parsePlaylistPanelVideo).distinctBy { it.id }
         }.getOrDefault(emptyList())
+    }
+
+    internal fun radioBody(cleanId: String, countryCode: String = "IN"): JSONObject =
+        JSONObject().apply {
+            put(
+                "context",
+                JSONObject().apply {
+                    put(
+                        "client",
+                        JSONObject().apply {
+                            put("clientName", CLIENT_NAME)
+                            put("clientVersion", CLIENT_VERSION)
+                            put("gl", countryCode)
+                            put("hl", "en")
+                        }
+                    )
+                }
+            )
+            put("videoId", cleanId)
+            put("playlistId", "RDAMVM$cleanId")
+            put("enablePersistentPlaylistPanel", true)
+            put("isAudioOnly", true)
+        }
+
+    internal fun radioItems(root: JSONObject): List<JSONObject> = buildList {
+        collectRadioPanelSongsRecursive(root, this)
     }
 
     private fun postInnerTube(url: String, jsonBody: JSONObject): String? {
@@ -652,12 +656,12 @@ object YouTubeMusicChartsClient {
         }
     }
 
-    private fun collectRadioPanelSongsRecursive(node: Any?, out: MutableList<Song>) {
+    private fun collectRadioPanelSongsRecursive(node: Any?, out: MutableList<JSONObject>) {
         when (node) {
             is JSONObject -> {
                 val panelItem = node.optJSONObject("playlistPanelVideoRenderer")
                 if (panelItem != null) {
-                    parsePlaylistPanelVideo(panelItem)?.let { out.add(it) }
+                    out.add(panelItem)
                 }
                 val keys = node.keys()
                 while (keys.hasNext()) {
@@ -675,7 +679,7 @@ object YouTubeMusicChartsClient {
         }
     }
 
-    private fun parsePlaylistPanelVideo(item: JSONObject): Song? {
+    internal fun parsePlaylistPanelVideo(item: JSONObject): Song? {
         val videoId = item.optString("videoId", "").trim()
         if (videoId.isBlank()) return null
 
