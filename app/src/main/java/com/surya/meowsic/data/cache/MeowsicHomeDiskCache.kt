@@ -2,10 +2,8 @@ package com.surya.meowsic.data.cache
 
 import android.content.Context
 import com.surya.meowsic.data.home.HomeFeedItem
-import com.surya.meowsic.data.home.HomeFeedPage
 import com.surya.meowsic.data.home.HomeFeedSection
 import com.surya.meowsic.data.home.HomeShelfLayout
-import com.surya.meowsic.data.recommendation.MeowsicFeedQualityFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -14,114 +12,80 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/**
- * Layer 2 persistent disk snapshot cache for the Home feed.
- * Reads/writes strictly on [Dispatchers.IO] so Frame 1 renders cleanly without main-thread I/O.
- */
-object MeowsicHomeDiskCache {
+internal data class HomeSnapshot(
+    val scope: String, val updated: Long, val raw: List<HomeFeedSection>, val ranked: List<HomeFeedSection>
+) {
+    fun fresh(now: Long) = now - updated in 0L until 30 * 60_000L
+}
 
-    private const val SNAPSHOT_FILE_NAME = "meowsic_home_snapshot.json"
-    private const val LEGACY_FILE_NAME = "meowsic_home_feed_v2.json"
+internal object MeowsicHomeDiskCache {
     private val ioMutex = Mutex()
 
-    suspend fun loadSnapshot(context: Context): HomeFeedPage? = withContext(Dispatchers.IO) {
-        ioMutex.withLock {
-            runCatching {
-                val appCtx = context.applicationContext
-                val snapshotFile = File(appCtx.cacheDir, SNAPSHOT_FILE_NAME)
-                val sourceFile = when {
-                    snapshotFile.exists() -> snapshotFile
-                    else -> File(appCtx.filesDir, LEGACY_FILE_NAME).takeIf { it.exists() }
-                } ?: return@withContext null
+    private fun snapshot(context: Context, scope: String) = File(context.cacheDir, "home-$scope.json")
+    private fun sessions(context: Context, scope: String) = File(context.filesDir, "home-sessions-$scope.json")
 
-                val root = JSONObject(sourceFile.readText())
-                val heroArr = root.optJSONArray("heroTracks") ?: JSONArray()
-                val heroTracks = buildList {
-                    for (i in 0 until heroArr.length()) {
-                        val obj = heroArr.optJSONObject(i) ?: continue
-                        val track = deserializeItem(obj) as? HomeFeedItem.Track ?: continue
-                        if (MeowsicFeedQualityFilter.isGenuineItem(track.id, track.title, track.subtitle)) {
-                            add(track)
-                        }
-                    }
-                }
+    suspend fun loadSnapshot(context: Context, scope: String) = withContext(Dispatchers.IO) {
+        ioMutex.withLock { runCatching { decode(snapshot(context, scope).readText(), scope) }.getOrNull() }
+    }
 
-                val secArr = root.optJSONArray("sections") ?: JSONArray()
-                val sections = buildList {
-                    for (i in 0 until secArr.length()) {
-                        val sObj = secArr.optJSONObject(i) ?: continue
-                        val title = sObj.optString("title")
-                        if (!MeowsicFeedQualityFilter.isAllowedShelf(title)) continue
-                        val itemsArr = sObj.optJSONArray("items") ?: continue
-                        val items = buildList {
-                            for (j in 0 until itemsArr.length()) {
-                                val iObj = itemsArr.optJSONObject(j) ?: continue
-                                val item = deserializeItem(iObj) ?: continue
-                                val browseId = if (item is HomeFeedItem.Collection || item is HomeFeedItem.Artist) item.id else null
-                                if (MeowsicFeedQualityFilter.isGenuineItem(item.id, item.title, item.subtitle, browseId)) {
-                                    add(item)
-                                }
-                            }
-                        }
-                        if (items.isNotEmpty()) {
-                            val layout = runCatching {
-                                HomeShelfLayout.valueOf(sObj.optString("layout"))
-                            }.getOrDefault(HomeShelfLayout.CAROUSEL_PLAYLIST)
-                            add(
-                                HomeFeedSection(
-                                    key = sObj.optString("key"),
-                                    title = title,
-                                    strapline = sObj.optString("strapline", "").takeIf { it.isNotBlank() },
-                                    headerThumbnailUrl = sObj.optString("headerThumbnailUrl", "").takeIf { it.isNotBlank() },
-                                    browseMoreId = sObj.optString("browseMoreId", "").takeIf { it.isNotBlank() },
-                                    layout = layout,
-                                    items = items
-                                )
-                            )
-                        }
-                    }
-                }
-                if (sections.isEmpty()) null else HomeFeedPage(heroTracks = heroTracks, sections = sections)
-            }.getOrNull()
+    suspend fun saveSnapshot(context: Context, data: HomeSnapshot) = withContext(Dispatchers.IO) {
+        ioMutex.withLock { write(snapshot(context, data.scope), encode(data)) }
+    }
+
+    private fun write(target: File, text: String) {
+        runCatching {
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            tmp.writeText(text)
+            java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
-    suspend fun saveSnapshot(context: Context, page: HomeFeedPage) {
+    private fun readSessions(file: File) = runCatching {
+        items(JSONArray(file.readText())).filterIsInstance<HomeFeedItem.Collection>()
+    }.getOrDefault(emptyList())
+
+    suspend fun loadSessions(context: Context, scope: String) = withContext(Dispatchers.IO) {
+        ioMutex.withLock { readSessions(sessions(context, scope)) }
+    }
+
+    suspend fun rememberSession(context: Context, scope: String, item: HomeFeedItem.Collection) =
         withContext(Dispatchers.IO) {
             ioMutex.withLock {
-                runCatching {
-                    val appCtx = context.applicationContext
-                    val root = JSONObject().apply {
-                        put("heroTracks", JSONArray().apply {
-                            page.heroTracks.forEach { put(serializeItem(it)) }
-                        })
-                        put("sections", JSONArray().apply {
-                            page.sections.forEach { section ->
-                                put(JSONObject().apply {
-                                    put("key", section.key)
-                                    put("title", section.title)
-                                    put("strapline", section.strapline ?: "")
-                                    put("headerThumbnailUrl", section.headerThumbnailUrl ?: "")
-                                    put("browseMoreId", section.browseMoreId ?: "")
-                                    put("layout", section.layout.name)
-                                    put("items", JSONArray().apply {
-                                        section.items.forEach { put(serializeItem(it)) }
-                                    })
-                                })
-                            }
-                        })
-                    }
-                    val target = File(appCtx.cacheDir, SNAPSHOT_FILE_NAME)
-                    val tmp = File(appCtx.cacheDir, "$SNAPSHOT_FILE_NAME.tmp")
-                    tmp.writeText(root.toString())
-                    if (!tmp.renameTo(target)) {
-                        target.writeText(root.toString())
-                        tmp.delete()
-                    }
-                }
+                val file = sessions(context, scope)
+                val recent = (listOf(item) + readSessions(file)).distinctBy { it.source }.take(60)
+                write(file, JSONArray(recent.map(::serializeItem)).toString())
+                recent
             }
         }
+
+    private fun sections(rows: List<HomeFeedSection>) = JSONArray(rows.map { row ->
+        JSONObject().put("key", row.key).put("title", row.title).put("strap", row.strapline)
+            .put("art", row.headerThumbnailUrl).put("seed", row.seed).put("layout", row.layout.name)
+            .put("items", JSONArray(row.items.map(::serializeItem)))
+    })
+
+    internal fun encode(data: HomeSnapshot): String = JSONObject()
+        .put("version", 3).put("scope", data.scope).put("updated", data.updated)
+        .put("raw", sections(data.raw)).put("ranked", sections(data.ranked)).toString()
+
+    internal fun decode(text: String, scope: String): HomeSnapshot? {
+        val json = JSONObject(text)
+        if (json.optInt("version") != 3 || json.optString("scope") != scope) return null
+        fun rows(key: String): List<HomeFeedSection> {
+            val array = json.getJSONArray(key)
+            return (0 until array.length()).map { index ->
+                val row = array.getJSONObject(index)
+                HomeFeedSection(row.getString("key"), row.getString("title"),
+                    row.optString("strap").ifBlank { null }, row.optString("art").ifBlank { null },
+                    layout = HomeShelfLayout.valueOf(row.getString("layout")),
+                    items = items(row.getJSONArray("items")), seed = row.optString("seed"))
+            }
+        }
+        return HomeSnapshot(scope, json.getLong("updated"), rows("raw"), rows("ranked"))
     }
+
+    private fun items(array: JSONArray): List<HomeFeedItem> =
+        (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let(::deserializeItem) }
 
     private fun serializeItem(item: HomeFeedItem): JSONObject = JSONObject().apply {
         put("id", item.id)
@@ -134,10 +98,17 @@ object MeowsicHomeDiskCache {
                 put("isExplicit", item.isExplicit)
                 put("durationMs", item.durationMs)
                 put("duration", item.duration)
+                put("artistId", item.artistId)
+                put("albumId", item.albumId)
+                put("albumName", item.albumName)
             }
             is HomeFeedItem.Collection -> {
                 put("type", "collection")
                 put("isAlbum", item.isAlbum)
+                put("source", item.source)
+                put("year", item.year)
+                if (item.queue.isNotEmpty()) put("queue", JSONArray(item.queue.map(::serializeItem)))
+                if (item.portraits.isNotEmpty()) put("portraits", JSONArray(item.portraits))
             }
             is HomeFeedItem.Artist -> {
                 put("type", "artist")
@@ -159,14 +130,19 @@ object MeowsicHomeDiskCache {
                 thumbnailUrl = thumbnailUrl,
                 isExplicit = obj.optBoolean("isExplicit", false),
                 durationMs = obj.optLong("durationMs", 0L),
-                duration = obj.optString("duration", "")
+                duration = obj.optString("duration", ""),
+                artistId = obj.optString("artistId"), albumId = obj.optString("albumId"),
+                albumName = obj.optString("albumName")
             )
             "collection" -> HomeFeedItem.Collection(
                 id = id,
                 title = title,
                 subtitle = subtitle,
                 thumbnailUrl = thumbnailUrl,
-                isAlbum = obj.optBoolean("isAlbum", false)
+                isAlbum = obj.optBoolean("isAlbum", false),
+                year = obj.optInt("year").takeIf { it > 0 }, source = obj.optString("source"),
+                queue = obj.optJSONArray("queue")?.let { items(it).filterIsInstance<HomeFeedItem.Track>() }.orEmpty(),
+                portraits = obj.optJSONArray("portraits")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
             )
             "artist" -> HomeFeedItem.Artist(
                 id = id,

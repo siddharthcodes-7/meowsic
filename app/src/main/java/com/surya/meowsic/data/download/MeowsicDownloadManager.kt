@@ -95,6 +95,9 @@ object MeowsicDownloadManager {
             .build()
     }
 
+    private val _activeSongs = MutableStateFlow<Map<String, Song>>(emptyMap())
+    val activeSongs = _activeSongs.asStateFlow()
+
     private val _downloadedSongs = MutableStateFlow<List<DownloadedSong>>(emptyList())
     val downloadedSongs: StateFlow<List<DownloadedSong>> = _downloadedSongs.asStateFlow()
 
@@ -239,7 +242,7 @@ object MeowsicDownloadManager {
         val thumbPartFile = SecurityValidators.resolveContainedChild(dir, "$sId.jpg.part") ?: return
         val thumbFile = SecurityValidators.resolveContainedChild(dir, "$sId.jpg") ?: return
 
-        val job = scope.launch {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
 
             try {
                 updateDownloadState(sId, DownloadStatus.Downloading(0f))
@@ -361,12 +364,17 @@ object MeowsicDownloadManager {
                     sId,
                     DownloadStatus.Failed(e.localizedMessage ?: "Download failed")
                 )
-            } finally {
-                activeJobs.remove(sId)
             }
         }
-
-        activeJobs[sId] = job
+        if (activeJobs.putIfAbsent(sId, job) != null) {
+            job.cancel()
+            return
+        }
+        _activeSongs.update { it + (sId to song.copy(id = sId)) }
+        job.invokeOnCompletion {
+            if (activeJobs.remove(sId, job)) _activeSongs.update { it - sId }
+        }
+        job.start()
     }
 
     /**
@@ -374,8 +382,8 @@ object MeowsicDownloadManager {
      */
     fun cancelDownload(videoId: String) {
         val sId = validatedIdOrNull(videoId) ?: return
-        activeJobs.remove(sId)?.cancel()
-        activeJobs.remove(videoId)?.cancel()
+        activeJobs[sId]?.cancel()
+        _activeSongs.update { it - sId }
         val dir = downloadsDir
         if (dir != null) {
             SecurityValidators.resolveContainedChild(dir, "$sId.part")?.delete()
@@ -394,8 +402,8 @@ object MeowsicDownloadManager {
     fun deleteDownload(context: Context, videoId: String) {
         val sId = validatedIdOrNull(videoId) ?: return
         val dir = ensureDir(context)
-        activeJobs.remove(sId)?.cancel()
-        activeJobs.remove(videoId)?.cancel()
+        activeJobs[sId]?.cancel()
+        _activeSongs.update { it - sId }
 
         scope.launch {
             SecurityValidators.resolveContainedChild(dir, "$sId.part")?.delete()
