@@ -3,8 +3,15 @@ package com.surya.meowsic.data.home
 import com.surya.meowsic.data.auth.YouTubeAccountManager
 import com.surya.meowsic.data.recommendation.MeowsicFeedQualityFilter
 import com.surya.meowsic.domain.Song
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.surya.meowsic.data.stream.YouTubeMusicChartsClient
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.resume
+import java.io.IOException
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,7 +22,7 @@ import java.util.concurrent.TimeUnit
 
 enum class HomeShelfLayout {
     SONG_LIST,
-    CAROUSEL_PLAYLIST
+    CAROUSEL_PLAYLIST, TYPED, MIX, RADIO, ARTISTS, SEED, EDITORIAL, RECENTS
 }
 
 sealed class HomeFeedItem {
@@ -31,7 +38,10 @@ sealed class HomeFeedItem {
         override val thumbnailUrl: String,
         val isExplicit: Boolean = false,
         val durationMs: Long = 0L,
-        val duration: String = ""
+        val duration: String = "",
+        val artistId: String = "",
+        val albumId: String = "",
+        val albumName: String = ""
     ) : HomeFeedItem() {
         fun toSong(): Song = Song(
             id = id,
@@ -47,7 +57,11 @@ sealed class HomeFeedItem {
         override val title: String,
         override val subtitle: String,
         override val thumbnailUrl: String,
-        val isAlbum: Boolean = false
+        val isAlbum: Boolean = false,
+        val queue: List<Track> = emptyList(),
+        val portraits: List<String> = emptyList(),
+        val source: String = "",
+        val year: Int? = null
     ) : HomeFeedItem()
 
     data class Artist(
@@ -65,11 +79,11 @@ data class HomeFeedSection(
     val headerThumbnailUrl: String? = null,
     val browseMoreId: String? = null,
     val layout: HomeShelfLayout,
-    val items: List<HomeFeedItem>
+    val items: List<HomeFeedItem>,
+    val seed: String = ""
 )
 
 data class HomeFeedPage(
-    val heroTracks: List<HomeFeedItem.Track>,
     val sections: List<HomeFeedSection>,
     val continuation: String? = null
 )
@@ -88,7 +102,7 @@ object MeowsicHomeFeedClient {
 
     @Volatile
     private var cachedVisitorData: String? = null
-    private val visitorLock = Any()
+    private val visitorLock = Mutex()
 
     private val PLAY_COUNT_OR_DURATION_REGEX = Regex("^(\\d+[:.]\\d+|\\d+[\\d.,]*[KMB]?\\s+plays?)$", RegexOption.IGNORE_CASE)
 
@@ -111,10 +125,10 @@ object MeowsicHomeFeedClient {
         })
     }
 
-    private fun ensureVisitorData(): String? {
+    private suspend fun ensureVisitorData(): String? {
         cachedVisitorData?.takeIf { it.isNotBlank() }?.let { return it }
-        return synchronized(visitorLock) {
-            cachedVisitorData?.takeIf { it.isNotBlank() }?.let { return@synchronized it }
+        return visitorLock.withLock {
+            cachedVisitorData?.takeIf { it.isNotBlank() }?.let { return@withLock it }
             val payload = JSONObject().apply {
                 put("context", buildContextJson(visitorData = null))
             }
@@ -134,11 +148,12 @@ object MeowsicHomeFeedClient {
         }
     }
 
-    private fun executeInnerTubePost(
+    private suspend fun executeInnerTubePost(
         url: String,
         payload: JSONObject,
         visitorData: String?,
-        includeAuth: Boolean = true
+        includeAuth: Boolean = true,
+        feedRequest: Boolean = true
     ): JSONObject? {
         val reqBuilder = Request.Builder()
             .url(url)
@@ -160,112 +175,79 @@ object MeowsicHomeFeedClient {
             }
         }
 
-        return runCatching {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val raw = resp.body?.string().orEmpty()
-                if (raw.isBlank()) return null
-                val json = JSONObject(raw)
-                json.optJSONObject("responseContext")
-                    ?.optString("visitorData")
-                    ?.trim()
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { cachedVisitorData = it }
-                json
-            }
-        }.getOrNull()
+        val call = client.newCall(reqBuilder.build())
+        if (feedRequest) call.timeout().timeout(if (url == VISITOR_ID_URL) 2 else 8, TimeUnit.SECONDS)
+        val raw = suspendCancellableCoroutine<String?> { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = continuation.resume(null)
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resume(runCatching {
+                        response.use { if (it.isSuccessful) it.body?.string() else null }
+                    }.getOrNull())
+                }
+            })
+        } ?: return null
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        json.optJSONObject("responseContext")?.optString("visitorData")?.trim()
+            ?.takeIf { it.isNotBlank() }?.let { cachedVisitorData = it }
+        return json
     }
 
-    private fun postBrowse(
+    private suspend fun postBrowse(
         browseId: String? = null,
         continuation: String? = null,
-        params: String? = null
+        feedRequest: Boolean = true
     ): JSONObject? {
         val visitorData = ensureVisitorData()
         val body = JSONObject().apply {
             put("context", buildContextJson(visitorData))
             if (!browseId.isNullOrBlank()) put("browseId", browseId)
             if (!continuation.isNullOrBlank()) put("continuation", continuation)
-            if (!params.isNullOrBlank()) put("params", params)
         }
         return executeInnerTubePost(
             url = BROWSE_URL,
             payload = body,
             visitorData = visitorData,
-            includeAuth = true
+            includeAuth = true, feedRequest = feedRequest
         )
     }
 
-    suspend fun fetchHomeFeed(
-        initialContinuationPages: Int = 5
-    ): HomeFeedPage = withContext(Dispatchers.IO) {
-        ensureVisitorData()
-        val allSections = mutableListOf<HomeFeedSection>()
-        val seenKeys = mutableSetOf<String>()
-
-        var currentJson = postBrowse(browseId = "FEmusic_home", params = null)
-        var nextToken: String? = null
-        var pageIndex = 0
-
-        while (currentJson != null) {
-            val sectionList = extractSectionList(currentJson)
-            allSections.addAll(
-                parseShelvesFromSectionList(
-                    sectionList = sectionList,
-                    startIndex = allSections.size,
-                    seenKeys = seenKeys
-                )
-            )
-
-            nextToken = extractNextContinuation(sectionList)
-            if (nextToken == null || pageIndex >= initialContinuationPages) break
-            pageIndex++
-            currentJson = postBrowse(continuation = nextToken)
-        }
-
-        // Ensure "New releases" from FEmusic_explore appears when absent from FEmusic_home
-        if (allSections.none { it.title.equals("New releases", ignoreCase = true) }) {
-            fetchExploreNewReleasesSection(allSections.size)?.let { newRel ->
-                val featuredIdx = allSections.indexOfFirst {
-                    it.title.contains("Featured playlists for you", ignoreCase = true)
-                }
-                val insertIdx = when {
-                    featuredIdx >= 0 -> featuredIdx + 1
-                    else -> allSections.indexOfLast { it.layout == HomeShelfLayout.CAROUSEL_PLAYLIST }
-                        .let { if (it >= 0) it + 1 else allSections.size }
-                }
-                allSections.add(insertIdx, newRel)
-            }
-        }
-
-        // Ensure a "Popular artists" circular shelf is available via FEmusic_charts fallback
-        if (allSections.none { it.items.any { item -> item is HomeFeedItem.Artist } }) {
-            fetchPopularArtistsSection(allSections.size)?.let { artistsSection ->
-                allSections.add(artistsSection)
-            }
-        }
-
-        val firstSongShelf = allSections.firstOrNull { it.layout == HomeShelfLayout.SONG_LIST }
-        val heroSourceTracks = firstSongShelf?.items
-            ?.filterIsInstance<HomeFeedItem.Track>()
-            ?.takeIf { it.isNotEmpty() }
-            ?: allSections.asSequence()
-                .flatMap { it.items.asSequence() }
-                .filterIsInstance<HomeFeedItem.Track>()
-                .toList()
-
-        val heroTracks = heroSourceTracks
-            .take(10)
-            .map { it.copy(thumbnailUrl = MeowsicFeedQualityFilter.crispSquareThumbnailUrl(it.thumbnailUrl)) }
-
-        HomeFeedPage(
-            heroTracks = heroTracks,
-            sections = allSections,
-            continuation = nextToken
-        )
+    suspend fun fetchHomeFeed(): HomeFeedPage = withContext(Dispatchers.IO) {
+        val data = postBrowse(browseId = "FEmusic_home")?.let(::extractSectionList)
+        val shelves = parseShelvesFromSectionList(data, 0)
+        HomeFeedPage(shelves, extractNextContinuation(data))
     }
 
-    /** Called automatically when the user scrolls near the bottom of HomeScreen to load more shelves. */
+    suspend fun browseShelves(id: String): List<HomeFeedSection> = withContext(Dispatchers.IO) {
+        val json = postBrowse(browseId = id) ?: return@withContext emptyList()
+        val rows = parseShelvesFromSectionList(extractSectionList(json), 0).map { it.copy(key = "$id:${it.key}") }
+        if (!id.startsWith("UC")) return@withContext rows
+        val header = json.optJSONObject("header")
+        val renderer = header?.optJSONObject("musicImmersiveHeaderRenderer")
+            ?: header?.optJSONObject("musicVisualHeaderRenderer") ?: return@withContext rows
+        val name = extractRunsText(renderer.optJSONObject("title"))
+        val art = extractBestThumbnail(renderer.optJSONObject("thumbnail")?.optJSONObject("musicThumbnailRenderer"))
+        if (name.isBlank() || art.isNullOrBlank()) return@withContext rows
+        rows + HomeFeedSection("portrait:$id", name, layout = HomeShelfLayout.ARTISTS,
+            items = listOf(HomeFeedItem.Artist(id, name, "Artist", art)))
+    }
+
+    suspend fun radio(song: Song): List<HomeFeedItem.Track> = withContext(Dispatchers.IO) {
+        val json = executeInnerTubePost(BROWSE_URL.replace("/browse?", "/next?"),
+            YouTubeMusicChartsClient.radioBody(song.id), cachedVisitorData) ?: return@withContext emptyList()
+        YouTubeMusicChartsClient.radioItems(json).mapNotNull { row ->
+            if (!playableMusic(row)) return@mapNotNull null
+            val t = YouTubeMusicChartsClient.parsePlaylistPanelVideo(row) ?: return@mapNotNull null
+            val credits = row.optJSONObject("longBylineText")
+            val artist = credit(credits, "UC")
+            val album = credit(credits, "MPRE")
+            HomeFeedItem.Track(t.id, t.title, t.artist, t.thumbnailUrl,
+                isExplicit = row.optJSONArray("badges")?.toString()?.contains("EXPLICIT") == true,
+                duration = t.duration, artistId = artist.first, albumId = album.first, albumName = album.second)
+        }.distinctBy { it.id }
+    }
+
     suspend fun fetchHomeContinuation(
         continuation: String,
         startIndex: Int
@@ -276,66 +258,27 @@ object MeowsicHomeFeedClient {
         newSections to extractNextContinuation(sectionList)
     }
 
-    /** Fetches the official "New releases" album carousel from FEmusic_explore. */
-    private fun fetchExploreNewReleasesSection(index: Int): HomeFeedSection? {
-        val json = postBrowse(browseId = "FEmusic_explore") ?: return null
-        val contents = extractSectionList(json)?.optJSONArray("contents") ?: return null
-        for (i in 0 until contents.length()) {
-            val shelf = contents.optJSONObject(i)?.optJSONObject("musicCarouselShelfRenderer") ?: continue
-            val headerRenderer = shelf.optJSONObject("header")
-                ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
-            val moreBrowseId = headerRenderer?.optJSONObject("moreContentButton")
-                ?.optJSONObject("buttonRenderer")
-                ?.optJSONObject("navigationEndpoint")
-                ?.optJSONObject("browseEndpoint")
-                ?.optString("browseId")
-            val title = extractRunsText(headerRenderer?.optJSONObject("title"))
-            if (moreBrowseId == "FEmusic_new_releases_albums" || title.equals("New releases", ignoreCase = true)) {
-                val parsed = parseCarouselShelf(shelf, index) ?: continue
-                return parsed.copy(
-                    key = "explore_new_releases",
-                    title = "New releases",
-                    items = parsed.items.map { item ->
-                        if (item is HomeFeedItem.Collection) item.copy(isAlbum = true) else item
-                    }
-                )
-            }
-        }
-        return null
+    internal fun playableMusic(row: JSONObject): Boolean {
+        if (!row.optBoolean("isPlayable", true) || row.optString("musicItemRendererDisplayPolicy").contains("GREY_OUT")) return false
+        val type = row.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+            ?.optJSONObject("browseEndpointContextSupportedConfigs")?.optJSONObject("browseEndpointContextMusicConfig")
+            ?.optString("pageType").orEmpty()
+        if (type.contains("PODCAST") || type.contains("EPISODE")) return false
+        val data = row.toString()
+        return !data.contains("MUSIC_VIDEO_TYPE_PODCAST") && !data.contains("MUSIC_PAGE_TYPE_PODCAST") &&
+            !data.contains("MUSIC_PAGE_TYPE_EPISODE") && !data.contains("MUSIC_VIDEO_TYPE_EPISODE") &&
+            !row.optString("playabilityStatus").contains("UNPLAYABLE")
     }
 
-    /** Fetches top artists from FEmusic_charts when FEmusic_home does not include an artist shelf. */
-    private fun fetchPopularArtistsSection(index: Int): HomeFeedSection? {
-        val json = postBrowse(browseId = "FEmusic_charts") ?: return null
-        val contents = extractSectionList(json)?.optJSONArray("contents") ?: return null
-        for (i in 0 until contents.length()) {
-            val shelf = contents.optJSONObject(i)?.optJSONObject("musicCarouselShelfRenderer") ?: continue
-            val headerRenderer = shelf.optJSONObject("header")
-                ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
-            val title = extractRunsText(headerRenderer?.optJSONObject("title")).trim()
-            if (!title.contains("artist", ignoreCase = true)) continue
-
-            val shelfItems = shelf.optJSONArray("contents") ?: continue
-            val artists = mutableListOf<HomeFeedItem.Artist>()
-            for (j in 0 until shelfItems.length()) {
-                val entry = shelfItems.optJSONObject(j) ?: continue
-                entry.optJSONObject("musicTwoRowItemRenderer")?.let { twoRow ->
-                    (parseTwoRowItem(twoRow) as? HomeFeedItem.Artist)?.let(artists::add)
-                }
-                entry.optJSONObject("musicResponsiveListItemRenderer")?.let { resp ->
-                    parseResponsiveArtist(resp)?.let(artists::add)
-                }
-            }
-            if (artists.isNotEmpty()) {
-                return HomeFeedSection(
-                    key = "charts_popular_artists_$index",
-                    title = "Popular artists",
-                    layout = HomeShelfLayout.CAROUSEL_PLAYLIST,
-                    items = artists.distinctBy { it.id }
-                )
-            }
+    private fun credit(text: JSONObject?, prefix: String): Pair<String, String> {
+        val runs = text?.optJSONArray("runs") ?: return "" to ""
+        for (i in 0 until runs.length()) {
+            val run = runs.optJSONObject(i) ?: continue
+            val id = run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                ?.optString("browseId").orEmpty()
+            if (id.startsWith(prefix)) return id to run.optString("text").trim()
         }
-        return null
+        return "" to ""
     }
 
     private fun parseResponsiveArtist(renderer: JSONObject): HomeFeedItem.Artist? {
@@ -396,19 +339,19 @@ object MeowsicHomeFeedClient {
         return null
     }
 
-    private fun parseShelvesFromSectionList(
+    internal fun parseShelvesFromSectionList(
         sectionList: JSONObject?,
-        startIndex: Int,
-        seenKeys: MutableSet<String>? = null
+        startIndex: Int
     ): List<HomeFeedSection> {
         val contents = sectionList?.optJSONArray("contents") ?: return emptyList()
         val sections = mutableListOf<HomeFeedSection>()
+        val seenKeys = mutableSetOf<String>()
         for (i in 0 until contents.length()) {
-            val shelf = contents.optJSONObject(i)
-                ?.optJSONObject("musicCarouselShelfRenderer") ?: continue
+            val entry = contents.optJSONObject(i) ?: continue
+            val shelf = entry.optJSONObject("musicCarouselShelfRenderer") ?: entry.optJSONObject("musicShelfRenderer") ?: continue
             val parsed = parseCarouselShelf(shelf, startIndex + sections.size) ?: continue
             val dedupeKey = "${parsed.title.lowercase()}_${parsed.items.firstOrNull()?.id}"
-            if (seenKeys == null || seenKeys.add(dedupeKey)) {
+            if (seenKeys.add(dedupeKey)) {
                 sections.add(parsed)
             }
         }
@@ -422,24 +365,28 @@ object MeowsicHomeFeedClient {
     suspend fun fetchCollectionTracks(
         browseId: String,
         fallbackCoverUrl: String = ""
-    ): List<Song> = withContext(Dispatchers.IO) {
+    ): List<Song> = collectionItems(browseId, fallbackCoverUrl, feedRequest = false).map { it.toSong() }
+
+    internal suspend fun collectionItems(
+        browseId: String, fallbackCoverUrl: String, feedRequest: Boolean = true
+    ): List<HomeFeedItem.Track> = withContext(Dispatchers.IO) {
         val cleanId = browseId.trim()
         if (cleanId.isBlank()) return@withContext emptyList()
 
-        val normalizedId = normalizeCollectionBrowseId(cleanId)
-        val json = postBrowse(browseId = normalizedId) ?: return@withContext emptyList()
+        val normalizedId = if (feedRequest && cleanId.startsWith("UC")) cleanId else normalizeCollectionBrowseId(cleanId)
+        val json = postBrowse(browseId = normalizedId, feedRequest = feedRequest) ?: return@withContext emptyList()
         val headerArtist = extractCollectionHeaderArtist(json)
-        val songs = mutableListOf<Song>()
+        val songs = mutableListOf<HomeFeedItem.Track>()
         val seenIds = mutableSetOf<String>()
 
         fun collectFromNode(node: Any?) {
             when (node) {
                 is JSONObject -> {
                     val item = node.optJSONObject("musicResponsiveListItemRenderer")
-                    if (item != null) {
-                        val track = parseResponsiveTrack(item, fallbackCoverUrl, headerArtist)
+                    if (item != null && (!feedRequest || playableMusic(item))) {
+                        val track = parseResponsiveTrack(item, fallbackCoverUrl, headerArtist, feedRequest)
                         if (track != null && seenIds.add(track.id)) {
-                            songs.add(track.toSong())
+                            songs.add(track)
                         }
                     }
                     val keys = node.keys()
@@ -506,7 +453,7 @@ object MeowsicHomeFeedClient {
 
     private fun parseCarouselShelf(shelf: JSONObject, index: Int): HomeFeedSection? {
         val header = shelf.optJSONObject("header")
-            ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer") ?: return null
+            ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer") ?: shelf
         val title = extractRunsText(header.optJSONObject("title")).trim()
         if (title.isBlank()) return null
 
@@ -534,10 +481,10 @@ object MeowsicHomeFeedClient {
         for (i in 0 until contents.length()) {
             val entry = contents.optJSONObject(i) ?: continue
             entry.optJSONObject("musicResponsiveListItemRenderer")?.let { r ->
-                parseResponsiveTrack(r)?.let { items.add(it) }
+                if (playableMusic(r)) (parseResponsiveArtist(r) ?: parseResponsiveTrack(r))?.let { items.add(it) }
             }
             entry.optJSONObject("musicTwoRowItemRenderer")?.let { r ->
-                parseTwoRowItem(r)?.let { items.add(it) }
+                if (playableMusic(r)) parseTwoRowItem(r)?.let { items.add(it) }
             }
         }
         if (items.isEmpty()) return null
@@ -569,7 +516,8 @@ object MeowsicHomeFeedClient {
     private fun parseResponsiveTrack(
         renderer: JSONObject,
         fallbackThumb: String = "",
-        fallbackArtist: String = ""
+        fallbackArtist: String = "",
+        feedRequest: Boolean = true
     ): HomeFeedItem.Track? {
         val flexCols = renderer.optJSONArray("flexColumns") ?: return null
 
@@ -609,9 +557,14 @@ object MeowsicHomeFeedClient {
 
         if (!MeowsicFeedQualityFilter.isGenuineItem(videoId, title, fullSubtitle)) return null
 
+        fun column(index: Int) = flexCols.optJSONObject(index)
+            ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")?.optJSONObject("text")
+        val credited = credit(column(1), "UC")
+        val album = credit(column(1), "MPRE").takeIf { it.first.isNotEmpty() } ?: credit(column(2), "MPRE")
         val subtitlePrimary = fullSubtitle.split("•").firstOrNull()?.trim().orEmpty()
 
         val artist = when {
+            feedRequest && credited.second.isNotBlank() -> credited.second
             subtitlePrimary.isNotBlank() && !PLAY_COUNT_OR_DURATION_REGEX.matches(subtitlePrimary) -> subtitlePrimary
             fallbackArtist.isNotBlank() -> fallbackArtist
             else -> "Unknown Artist"
@@ -642,7 +595,7 @@ object MeowsicHomeFeedClient {
             thumbnailUrl = thumb,
             isExplicit = isExplicit,
             durationMs = parseDurationMs(durationText),
-            duration = durationText
+            duration = durationText, artistId = credited.first, albumId = album.first, albumName = album.second
         )
     }
 
@@ -672,7 +625,8 @@ object MeowsicHomeFeedClient {
             }
             .orEmpty()
 
-        val validBrowseId = navBrowseId.takeIf { it.isNotBlank() && !it.startsWith("UC") }
+        val validBrowseId = navBrowseId.takeIf { it.startsWith("VL") || it.startsWith("MPRE") ||
+            it.startsWith("PL") || it.startsWith("OLAK") || it.startsWith("RD") }
         val fallbackPlaylistId = watchPlaylistId.ifBlank { overlayPlaylistId }
         val rawCollectionId = when {
             validBrowseId != null && videoId.isBlank() -> validBrowseId
@@ -704,21 +658,26 @@ object MeowsicHomeFeedClient {
                     title = title,
                     subtitle = subtitle.ifBlank { "Playlist" },
                     thumbnailUrl = thumb,
+                    year = subtitle.split('•').mapNotNull { it.trim().toIntOrNull() }.firstOrNull { it in 1900..2100 },
                     isAlbum = collectionBrowseId.startsWith("MPREb_") ||
-                        subtitle.contains("Album", ignoreCase = true) ||
-                        subtitle.contains("Single", ignoreCase = true) ||
-                        subtitle.contains("EP", ignoreCase = true)
+                        subtitle.substringBefore("•").trim().lowercase() in setOf("album", "single", "ep")
                 )
             }
             videoId.isNotBlank() -> {
                 if (!MeowsicFeedQualityFilter.isGenuineItem(videoId, title, subtitle)) return null
-                val cleanArtist = subtitle.split("•").firstOrNull()?.trim().orEmpty().ifBlank { "Song" }
+                val cleanArtist = credit(renderer.optJSONObject("subtitle"), "UC").second.ifBlank {
+                    subtitle.split("•").map { it.trim() }.firstOrNull { it.isNotBlank() &&
+                        it.lowercase() !in setOf("song", "video", "single") } ?: "Unknown Artist"
+                }
                 HomeFeedItem.Track(
                     id = videoId,
                     title = title,
                     subtitle = cleanArtist,
                     thumbnailUrl = thumb.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
-                    isExplicit = isExplicit
+                    isExplicit = isExplicit,
+                    artistId = credit(renderer.optJSONObject("subtitle"), "UC").first,
+                    albumId = credit(renderer.optJSONObject("subtitle"), "MPRE").first,
+                    albumName = credit(renderer.optJSONObject("subtitle"), "MPRE").second
                 )
             }
             else -> null
