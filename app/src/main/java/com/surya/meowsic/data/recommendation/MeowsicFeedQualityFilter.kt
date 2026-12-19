@@ -53,11 +53,14 @@ object MeowsicFeedQualityFilter {
 
     private val EMOJI_SPAM_PATTERN = Regex("(?:✨|🔥|💀|⚡|💯|👑|🎧|💔|🚀|🎶)")
 
+    internal val loaded = kotlinx.coroutines.CompletableDeferred<Unit>()
+
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
         scope.launch {
             loadFromDisk()
+            loaded.complete(Unit)
         }
     }
 
@@ -127,15 +130,11 @@ object MeowsicFeedQualityFilter {
     fun markNotInterested(songId: String, artistName: String? = null) {
         synchronized(lock) {
             if (songId.isNotBlank()) blockedSongIds.add(songId)
-            val primaryArtist = artistName
-                ?.substringBefore(",")
-                ?.substringBefore("&")
-                ?.substringBefore("•")
-                ?.trim()
-                ?.lowercase()
-            if (!primaryArtist.isNullOrBlank() && primaryArtist.length >= 3) {
-                blockedArtists.add(primaryArtist)
-            }
+        }
+        if (!artistName.isNullOrBlank()) {
+            MeowsicRecommendationEngine.recordEvent(
+                com.surya.meowsic.domain.Song(songId, artistName, artistName, ""), InteractionType.DISMISSED
+            )
         }
         scope.launch {
             saveToDisk()
