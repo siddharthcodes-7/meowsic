@@ -15,6 +15,13 @@ import com.surya.meowsic.data.recommendation.MeowsicRecommendationEngine
 import com.surya.meowsic.data.repository.LibraryRepository
 import com.surya.meowsic.domain.Song
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import com.surya.meowsic.data.auth.YouTubeAccountManager
+import com.surya.meowsic.data.download.MeowsicDownloadManager
+import com.surya.meowsic.data.local.dao.CollectionRecord
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -53,6 +60,39 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             .map { it.keys }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    private val collections = db.collectionDao()
+    val saved = collections.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun rememberCollection(item: CollectionRecord, songs: List<Song> = emptyList(), saved: Boolean? = null, pin: Boolean? = null) {
+        viewModelScope.launch {
+            collections.remember(if (songs.isEmpty()) item else item.copy(trackIds = songs.joinToString(",") { it.id }),
+                saved = saved, pin = pin)
+        }
+    }
+
+    private val remote = combine(saved, YouTubeAccountManager.syncedPlaylists, YouTubeAccountManager.accountState) {
+        rows, synced, account -> Triple(rows, synced, account)
+    }
+
+    internal val items = combine(remote, playlistsWithCount, playlistThumbnails, likedCount) { data, local, images, count ->
+        libraryItems(data.first, local, images, data.second, data.third, count)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    internal val offlineCounts = combine(items, likedSongs, playlistIdsBySong, MeowsicDownloadManager.downloadedSongs) {
+        all, liked, memberships, downloaded ->
+        val ids = downloaded.mapTo(hashSetOf()) { it.id }
+        val local = ids.flatMap { memberships[it].orEmpty() }.groupingBy { it }.eachCount()
+        all.associate { entry ->
+            entry.key to when {
+                entry.favourite -> liked.count { it.id in ids }
+                entry.local != null -> local[entry.record.id] ?: 0
+                else -> entry.record.ids.count { it in ids }
+            }
+        }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    suspend fun localTracks(id: Long): List<Song> = repo.observePlaylistSongs(id).first()
+
     fun toggleLike(song: Song) {
         viewModelScope.launch {
             val nowLiked = repo.toggleLike(song)
@@ -84,6 +124,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun deletePlaylist(playlistId: Long, context: Context) {
         viewModelScope.launch {
             repo.deletePlaylist(playlistId, context)
+            collections.delete("local:$playlistId")
             MeowsicQueryClient.invalidateQueries(MeowsicQueryKeys.playlistDetail(playlistId.toString()))
         }
     }
