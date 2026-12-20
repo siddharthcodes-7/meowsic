@@ -1,5 +1,6 @@
 package com.surya.meowsic.presentation.library
 
+import com.surya.meowsic.data.repository.playlistCoverUrls
 import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -91,10 +92,8 @@ fun PlaylistDetailScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
                 PlaylistArtCollage(
-                    urls = songs.map { it.thumbnailUrl },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(4.dp)
+                    urls = playlistCoverUrls(songs.asSequence().map { it.thumbnailUrl }),
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
