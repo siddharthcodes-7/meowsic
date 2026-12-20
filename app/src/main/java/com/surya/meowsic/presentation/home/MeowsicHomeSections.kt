@@ -8,14 +8,38 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import coil.request.ImageRequest
+import com.surya.meowsic.R
+import com.surya.meowsic.presentation.components.MeowsicIcons
+import com.surya.meowsic.data.home.HomeFeedItem
+import com.surya.meowsic.data.home.HomeFeedItem.Track
+import com.surya.meowsic.data.home.HomeFeedItem.Collection
+import com.surya.meowsic.data.home.HomeFeedItem.Artist
+import com.surya.meowsic.data.home.HomeFeedSection
+import com.surya.meowsic.data.home.HomeShelfLayout
+import com.surya.meowsic.data.home.HomeShelfLayout.*
+import com.surya.meowsic.data.recommendation.canonical
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import com.surya.meowsic.ui.theme.LocalMeowsicMonochromeTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.surya.meowsic.data.recommendation.MeowsicFeedQualityFilter
-import com.surya.meowsic.domain.Song
 import com.surya.meowsic.ui.theme.Glass
 import com.surya.meowsic.ui.theme.LocalMeowsicDarkTheme
 
@@ -39,108 +62,8 @@ object MeowsicFeedTokens {
         @Composable get() = MaterialTheme.colorScheme.background
     val CardPlaceholder: Color
         @Composable get() = Glass.flatFill(LocalMeowsicDarkTheme.current)
-    val AccentGreen: Color
-        @Composable get() = if (LocalMeowsicMonochromeTheme.current) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            Color(0xFF34D399)
-        }
     val TextPrimary: Color
         @Composable get() = MaterialTheme.colorScheme.onBackground
-    val TextSecondary: Color
-        @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-    val ExplicitBadgeBg: Color
-        @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-}
-
-sealed interface MeowsicHomeSection {
-    val key: String
-
-    /** 1. Horizontally swipeable 3-row quick-start track columns ("Start listening") */
-    data class QuickStartPager(
-        override val key: String = "quick_start_pager",
-        val eyebrow: String = "Jump into a session based on your tastes",
-        val title: String = "Start listening",
-        val tracks: List<TrackRowUi>
-    ) : MeowsicHomeSection
-
-    /** 2. 156dp square cards ("Artists you like", "Based on your recent listening", "Charts", "Throwback", etc.) */
-    data class StandardCarousel(
-        override val key: String,
-        val title: String,
-        val items: List<FeedCardUi>
-    ) : MeowsicHomeSection
-
-    /** 3. 114dp compact square cards ("Recents" + "Show all" + green checkmark badges) */
-    data class CompactRecents(
-        override val key: String = "compact_recents",
-        val title: String = "Recents",
-        val items: List<RecentCardUi>
-    ) : MeowsicHomeSection
-
-    /** 4. Vertical 3-row trending block ("Rising tracks we think you'll like" / "Trending songs for you") */
-    data class TrendingTracks(
-        override val key: String = "trending_tracks",
-        val eyebrow: String = "Rising tracks we think you'll like",
-        val title: String = "Trending songs for you",
-        val tracks: List<TrackRowUi>
-    ) : MeowsicHomeSection
-
-    /** 5. 48dp circular artist avatar + "More like" + bold artist name + 156dp cards */
-    data class MoreLikeArtist(
-        override val key: String,
-        val artistName: String,
-        val artistAvatarUrl: String,
-        val items: List<FeedCardUi>
-    ) : MeowsicHomeSection
-
-    /** 6. 148dp circular artist portraits with centered bold names ("Popular artists") */
-    data class CircularArtists(
-        override val key: String = "popular_artists",
-        val title: String = "Popular artists",
-        val artists: List<CircularArtistUi>
-    ) : MeowsicHomeSection
-}
-
-data class FeedCardUi(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val thumbnailUrl: String,
-    val typeLabel: String? = null,
-    val showTitleBold: Boolean = true,
-    val isAlbum: Boolean = false,
-    val isTrack: Boolean = false,
-    val onClick: () -> Unit = {}
-)
-
-data class RecentCardUi(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val thumbnailUrl: String,
-    val showGreenCheck: Boolean = false,
-    val song: Song? = null,
-    val onClick: () -> Unit = {}
-)
-
-data class TrackRowUi(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val thumbnailUrl: String,
-    val isExplicit: Boolean = false,
-    val duration: String = "",
-    val onClick: () -> Unit = {},
-    val onMoreClick: () -> Unit = {}
-) {
-    fun toSong(): Song = Song(
-        id = id,
-        title = title,
-        artist = artist,
-        thumbnailUrl = thumbnailUrl,
-        duration = duration
-    )
 }
 
 data class CircularArtistUi(
@@ -172,261 +95,80 @@ fun MeowsicSmartCover(
 }
 
 @Composable
-fun MeowsicHomeSectionRenderer(
-    section: MeowsicHomeSection,
-    onShowAllRecents: () -> Unit = {},
-    onTrackClick: (TrackRowUi) -> Unit = { it.onClick() },
-    onTrackMoreClick: (TrackRowUi) -> Unit = { it.onMoreClick() },
-    onCardClick: (FeedCardUi) -> Unit = { it.onClick() },
-    onRecentClick: (RecentCardUi) -> Unit = { it.onClick() },
-    onArtistClick: (CircularArtistUi) -> Unit = { it.onClick() }
-) {
-    when (section) {
-        is MeowsicHomeSection.QuickStartPager ->
-            QuickStartPagerSection(section, onTrackClick, onTrackMoreClick)
-        is MeowsicHomeSection.StandardCarousel ->
-            StandardCarouselSection(section, onCardClick)
-        is MeowsicHomeSection.CompactRecents ->
-            CompactRecentsSection(section, onShowAllRecents, onRecentClick)
-        is MeowsicHomeSection.TrendingTracks ->
-            TrendingTracksSection(section, onTrackClick, onTrackMoreClick)
-        is MeowsicHomeSection.MoreLikeArtist ->
-            MoreLikeArtistSection(section, onCardClick)
-        is MeowsicHomeSection.CircularArtists ->
-            CircularArtistsSection(section, onArtistClick)
+private fun muted() = if (LocalMeowsicDarkTheme.current) Color(0xFFA8A8B3) else Color(0xFF595961)
+
+private val pastels = listOf(Color(0xFF98F5C4), Color(0xFFFFD86B), Color(0xFFFF9B71),
+    Color(0xFFD8B4FE), Color(0xFF8BEADD), Color(0xFFFFA2B3), Color(0xFFA4C8FF))
+private val ink = Color(0xFF111111)
+private val coverShape = RoundedCornerShape(8.dp)
+
+@Composable
+private fun Artwork(url: String, modifier: Modifier, shape: Shape = coverShape) {
+    val context = LocalContext.current
+    val motion = android.animation.ValueAnimator.areAnimatorsEnabled()
+    val model = remember(context, url, motion) {
+        ImageRequest.Builder(context).data(MeowsicFeedQualityFilter.crispSquareThumbnailUrl(url))
+            .crossfade(if (motion) 300 else 0).error(R.drawable.ic_meowsic_brand_badge)
+            .fallback(R.drawable.ic_meowsic_brand_badge).build()
     }
+    AsyncImage(model, null, modifier.clip(shape).background(MeowsicFeedTokens.CardPlaceholder),
+        contentScale = ContentScale.Crop)
 }
 
 @Composable
-fun QuickStartPagerSection(
-    section: MeowsicHomeSection.QuickStartPager,
-    onTrackClick: (TrackRowUi) -> Unit = { it.onClick() },
-    onTrackMoreClick: (TrackRowUi) -> Unit = { it.onMoreClick() }
+internal fun MeowsicHomeSectionRenderer(
+    section: HomeFeedSection,
+    onShowAllRecents: () -> Unit, onTrack: (List<Track>, Int) -> Unit,
+    onTrackMore: (Track) -> Unit, onCard: (HomeFeedItem) -> Unit
 ) {
-    if (section.tracks.isEmpty()) return
-    val columns = section.tracks.chunked(3)
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Text(
-                text = section.eyebrow,
-                color = MeowsicFeedTokens.TextSecondary,
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = section.title,
-                color = MeowsicFeedTokens.TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp
-            )
+    val isRecent = section.layout == RECENTS
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (section.layout == SEED && !section.headerThumbnailUrl.isNullOrBlank()) {
+                Artwork(section.headerThumbnailUrl, Modifier.size(44.dp), CircleShape)
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
+                val eyebrow = if (section.layout == SEED) "More like" else section.strapline
+                if (!eyebrow.isNullOrBlank()) {
+                    Text(eyebrow, color = muted(), fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(2.dp))
+                }
+                Text(section.title, color = MeowsicFeedTokens.TextPrimary, fontSize = 22.sp,
+                    lineHeight = 26.sp, letterSpacing = (-.4).sp, fontWeight = FontWeight.ExtraBold)
+            }
+            if (isRecent) Text("Show all", Modifier.clickable(role = Role.Button, onClick = onShowAllRecents)
+                .padding(start = 12.dp, top = 14.dp, bottom = 14.dp), color = muted(), fontSize = 13.sp,
+                lineHeight = 20.sp, fontWeight = FontWeight.Bold)
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(
-                items = columns,
-                key = { col -> col.firstOrNull()?.id ?: col.hashCode() },
-                contentType = { "quick_picks_column" }
-            ) { columnTracks ->
-                Column(
-                    modifier = Modifier.width(312.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    columnTracks.forEach { track ->
-                        CompactTrackRow(
-                            track = track,
-                            horizontalPadding = 0.dp,
-                            onClick = { onTrackClick(track) },
-                            onMoreClick = { onTrackMoreClick(track) }
-                        )
+        Spacer(Modifier.height(if (isRecent) 2.dp else 12.dp))
+        if (section.layout == SONG_LIST) {
+            val tracks = remember(section.items) { section.items.filterIsInstance<Track>() }
+            val columns = remember(tracks) { tracks.chunked(3) }
+            val state = rememberLazyListState()
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columnWidth = maxWidth * .84f
+                LazyRow(state = state, contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start)) {
+                    itemsIndexed(columns, key = { _, column -> column.first().id },
+                        contentType = { _, _ -> "songs" }) { index, column ->
+                        Column(Modifier.width(columnWidth), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            column.forEachIndexed { offset, track ->
+                                key(track.id) {
+                                    SongLine(track, { onTrack(tracks, index * 3 + offset) }, { onTrackMore(track) })
+                                }
+                            }
+                        }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun StandardCarouselSection(
-    section: MeowsicHomeSection.StandardCarousel,
-    onCardClick: (FeedCardUi) -> Unit = { it.onClick() }
-) {
-    if (section.items.isEmpty()) return
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = section.title,
-            color = MeowsicFeedTokens.TextPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.4).sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            items(
-                items = section.items,
-                key = { it.id },
-                contentType = { "carousel_card" }
-            ) { card ->
-                StandardFeedCard(card = card, onClick = { onCardClick(card) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun StandardFeedCard(
-    card: FeedCardUi,
-    onClick: () -> Unit = card.onClick
-) {
-    Column(
-        modifier = Modifier
-            .width(156.dp)
-            .clickable(onClick = onClick)
-    ) {
-        MeowsicSmartCover(
-            url = card.thumbnailUrl,
-            contentDescription = card.title,
-            size = 156.dp,
-            shape = RoundedCornerShape(6.dp)
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        if (!card.typeLabel.isNullOrBlank()) {
-            Text(
-                text = card.typeLabel,
-                color = MeowsicFeedTokens.TextSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-        }
-
-        if (card.showTitleBold && card.title.isNotBlank()) {
-            Text(
-                text = card.title,
-                color = MeowsicFeedTokens.TextPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 18.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (card.subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = card.subtitle,
-                    color = MeowsicFeedTokens.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         } else {
-            Text(
-                text = card.subtitle.ifBlank { card.title },
-                color = MeowsicFeedTokens.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-fun CompactRecentsSection(
-    section: MeowsicHomeSection.CompactRecents,
-    onShowAllClick: () -> Unit,
-    onRecentClick: (RecentCardUi) -> Unit = { it.onClick() }
-) {
-    if (section.items.isEmpty()) return
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Text(
-                text = section.title,
-                color = MeowsicFeedTokens.TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp
-            )
-            Text(
-                text = "Show all",
-                color = MeowsicFeedTokens.TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(onClick = onShowAllClick)
-                    .padding(vertical = 2.dp, horizontal = 4.dp)
-            )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(
-                items = section.items,
-                key = { it.id },
-                contentType = { "recent_track_tile" }
-            ) { item ->
-                Column(
-                    modifier = Modifier
-                        .width(114.dp)
-                        .clickable { onRecentClick(item) }
-                ) {
-                    MeowsicSmartCover(
-                        url = item.thumbnailUrl,
-                        contentDescription = item.title,
-                        size = 114.dp,
-                        shape = RoundedCornerShape(6.dp)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = item.title,
-                        color = MeowsicFeedTokens.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (item.showGreenCheck) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = MeowsicFeedTokens.AccentGreen,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                        Text(
-                            text = item.subtitle,
-                            color = MeowsicFeedTokens.TextSecondary,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isRecent) 12.dp else 14.dp)) {
+                items(section.items, key = { it.canonical },
+                    contentType = { if (it is Artist) "artist" else section.layout.name }) { item ->
+                    HomeCard(item, section.layout) { onCard(item) }
                 }
             }
         }
@@ -434,209 +176,154 @@ fun CompactRecentsSection(
 }
 
 @Composable
-fun TrendingTracksSection(
-    section: MeowsicHomeSection.TrendingTracks,
-    onTrackClick: (TrackRowUi) -> Unit = { it.onClick() },
-    onTrackMoreClick: (TrackRowUi) -> Unit = { it.onMoreClick() }
-) {
-    if (section.tracks.isEmpty()) return
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Text(
-                text = section.eyebrow,
-                color = MeowsicFeedTokens.TextSecondary,
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = section.title,
-                color = MeowsicFeedTokens.TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp
-            )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            section.tracks.take(3).forEach { track ->
-                CompactTrackRow(
-                    track = track,
-                    horizontalPadding = 16.dp,
-                    onClick = { onTrackClick(track) },
-                    onMoreClick = { onTrackMoreClick(track) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactTrackRow(
-    track: TrackRowUi,
-    horizontalPadding: Dp,
-    onClick: () -> Unit = track.onClick,
-    onMoreClick: () -> Unit = track.onMoreClick
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = horizontalPadding, end = if (horizontalPadding > 0.dp) 4.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        MeowsicSmartCover(
-            url = track.thumbnailUrl,
-            contentDescription = track.title,
-            size = 48.dp,
-            shape = RoundedCornerShape(4.dp)
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                color = MeowsicFeedTokens.TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
+private fun SongLine(track: Track, play: () -> Unit, more: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Play", onClick = play),
+        verticalAlignment = Alignment.CenterVertically) {
+        Artwork(track.thumbnailUrl, Modifier.size(52.dp), RoundedCornerShape(6.dp))
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(track.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, lineHeight = 20.sp, color = MeowsicFeedTokens.TextPrimary)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (track.isExplicit) {
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(MeowsicFeedTokens.ExplicitBadgeBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "E",
-                            color = MaterialTheme.colorScheme.surface,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("E", Modifier.clearAndSetSemantics { contentDescription = "Explicit" }
+                        .background(muted(), RoundedCornerShape(2.dp)).padding(horizontal = 3.dp),
+                        fontSize = 10.sp, color = MeowsicFeedTokens.Background, lineHeight = 14.sp,
+                        fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.width(4.dp))
                 }
-                Text(
-                    text = track.artist,
-                    color = MeowsicFeedTokens.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(track.subtitle, color = muted(), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             }
         }
-        IconButton(onClick = onMoreClick) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "More options",
-                tint = MeowsicFeedTokens.TextSecondary,
-                modifier = Modifier.size(20.dp)
-            )
+        IconButton(more, Modifier.size(48.dp)) {
+            Icon(Icons.Rounded.MoreVert, "Options for ${track.title}", tint = muted())
+        }
+    }
+}
+
+private fun Collection.typeLabel() = when {
+    subtitle.substringBefore('•').trim().equals("Single", true) -> "Single"
+    isAlbum -> "Album"
+    else -> "Playlist"
+}
+
+private fun Collection.details() = subtitle.split('•').map { it.trim() }
+    .filterNot { it.lowercase() in setOf("album", "ep", "single", "playlist") }.joinToString(" · ")
+
+private fun Collection.recentCaption() = when {
+    source == "favourites" || source.startsWith("local:") -> subtitle
+    queue.isNotEmpty() -> if (id.startsWith("home:radio:")) "Radio" else "Mix"
+    else -> listOf(typeLabel(), details()).filter { it.isNotBlank() }.joinToString(" · ")
+}
+
+@Composable
+private fun HomeCard(item: HomeFeedItem, layout: HomeShelfLayout, click: () -> Unit) {
+    val width = when {
+        item is Artist -> 148.dp
+        layout == RECENTS -> 124.dp
+        else -> 156.dp
+    }
+    Column(Modifier.width(width).clickable(role = Role.Button, onClick = click)) {
+        if (item is Artist) {
+            Artwork(item.thumbnailUrl, Modifier.size(width), CircleShape)
+            Spacer(Modifier.height(10.dp))
+            Text(item.title, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MeowsicFeedTokens.TextPrimary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            val collection = item as? Collection
+            val ribbon = layout == MIX || layout == RADIO
+            val typed = layout == TYPED || layout == SEED
+            val recent = layout == RECENTS
+            val accent = pastels[Math.floorMod(item.id.hashCode(), pastels.size)]
+            Box(Modifier.size(width).clip(coverShape)) {
+                when {
+                    collection?.source == "favourites" -> FavouriteCover()
+                    collection != null && (layout == RADIO || collection.id.startsWith("home:radio:")) ->
+                        StationCover(collection, accent)
+                    else -> {
+                        Artwork(item.thumbnailUrl, Modifier.fillMaxSize())
+                        if (layout == MIX || item.id.startsWith("home:mix:")) MixLabel(item.title, accent)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (typed) Text(collection?.typeLabel() ?: "Song", fontSize = 11.sp,
+                color = muted(), lineHeight = 15.sp)
+            if (!ribbon) Text(item.title, color = MeowsicFeedTokens.TextPrimary, fontSize = if (recent) 13.sp else 14.sp,
+                fontWeight = FontWeight.Bold, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val detail = if (recent) collection?.recentCaption() else collection?.details() ?: item.subtitle
+            if (!detail.isNullOrBlank()) Text(detail, color = muted(), fontSize = 12.sp, lineHeight = 16.sp,
+                maxLines = if (ribbon || layout == EDITORIAL) 2 else 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-fun MoreLikeArtistSection(
-    section: MeowsicHomeSection.MoreLikeArtist,
-    onCardClick: (FeedCardUi) -> Unit = { it.onClick() }
-) {
-    if (section.items.isEmpty()) return
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MeowsicSmartCover(
-                url = section.artistAvatarUrl,
-                contentDescription = section.artistName,
-                size = 48.dp,
-                shape = CircleShape,
-                forceCrop = true
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(text = "More like", color = MeowsicFeedTokens.TextSecondary, fontSize = 12.sp)
-                Text(
-                    text = section.artistName,
-                    color = MeowsicFeedTokens.TextPrimary,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            items(
-                items = section.items,
-                key = { it.id },
-                contentType = { "carousel_card" }
-            ) { card ->
-                StandardFeedCard(card = card, onClick = { onCardClick(card) })
-            }
+private fun FavouriteCover() {
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFFA243C),
+        Color(0xFF9B1FE8), Color(0xFF3B2667)))), contentAlignment = Alignment.Center) {
+        Icon(MeowsicIcons.StarFilled, null, Modifier.fillMaxSize(.44f), tint = Color.White)
+    }
+}
+
+@Composable
+private fun BoxScope.MixLabel(title: String, accent: Color) {
+    Icon(painterResource(R.drawable.ic_meowsic_brand_badge), null,
+        Modifier.padding(8.dp).size(18.dp).background(Color.Black.copy(.48f), CircleShape).padding(2.dp),
+        tint = Color.White)
+    Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = 10.dp)
+        .height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Spacer(Modifier.width(5.dp).fillMaxHeight().background(accent))
+        Box(Modifier.weight(1f).background(accent).heightIn(min = 26.dp).padding(horizontal = 5.dp),
+            contentAlignment = Alignment.CenterStart) {
+            Text(title, color = ink, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
+                lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-fun CircularArtistsSection(
-    section: MeowsicHomeSection.CircularArtists,
-    onArtistClick: (CircularArtistUi) -> Unit = { it.onClick() }
-) {
-    if (section.artists.isEmpty()) return
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = section.title,
-            color = MeowsicFeedTokens.TextPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.4).sp,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            items(
-                items = section.artists,
-                key = { it.id },
-                contentType = { "circular_artist_tile" }
-            ) { artist ->
-                Column(
-                    modifier = Modifier
-                        .width(148.dp)
-                        .clickable { onArtistClick(artist) },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    MeowsicSmartCover(
-                        url = artist.avatarUrl,
-                        contentDescription = artist.name,
-                        size = 148.dp,
-                        shape = CircleShape,
-                        forceCrop = true
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = artist.name,
-                        color = MeowsicFeedTokens.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+private fun StationCover(item: Collection, accent: Color) {
+    Column(Modifier.fillMaxSize().background(accent).padding(vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_meowsic_brand_badge), null, Modifier.size(16.dp), tint = ink)
+            Spacer(Modifier.weight(1f))
+            Text("RADIO", fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.ExtraBold,
+                color = ink, lineHeight = 13.sp)
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            val diameter = minOf(72.dp, maxHeight)
+            if (item.portraits.size >= 3) {
+                Artwork(item.portraits[1], Modifier.size(44.dp).offset(x = (-52).dp), CircleShape)
+                Artwork(item.portraits[2], Modifier.size(44.dp).offset(x = 52.dp), CircleShape)
+            }
+            Artwork(item.portraits.firstOrNull() ?: item.thumbnailUrl,
+                Modifier.size(diameter).border(2.dp, accent, CircleShape), CircleShape)
+        }
+        Text(item.title, Modifier.padding(horizontal = 8.dp), color = ink, fontSize = 17.sp,
+            letterSpacing = (-.4).sp, lineHeight = 21.sp, fontWeight = FontWeight.ExtraBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun HomeHistory(history: List<Collection>, dismiss: () -> Unit, open: (Collection) -> Unit) {
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Text("Recents", Modifier.padding(horizontal = 16.dp).semantics { heading() },
+            fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        LazyColumn(contentPadding = PaddingValues(vertical = 12.dp)) {
+            items(history, key = { it.canonical }, contentType = { "history" }) { item ->
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { dismiss(); open(item) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(56.dp).clip(coverShape)) {
+                        if (item.source == "favourites") FavouriteCover() else Artwork(item.thumbnailUrl, Modifier.fillMaxSize())
+                    }
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                        Text(item.recentCaption(), color = muted(), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
