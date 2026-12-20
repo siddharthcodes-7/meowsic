@@ -85,6 +85,7 @@ import com.surya.meowsic.presentation.components.MeowsicIcons
 import com.surya.meowsic.presentation.components.MeowsicPlaylistPickerItem
 import com.surya.meowsic.presentation.components.MeowsicTrackActionSheet
 import com.surya.meowsic.presentation.library.LibraryViewModel
+import com.surya.meowsic.data.local.dao.CollectionRecord
 import com.surya.meowsic.presentation.library.PlaylistNameDialog
 import com.surya.meowsic.presentation.playlist.MeowsicPlaylistDetailScreen
 import com.surya.meowsic.presentation.playlist.MeowsicPlaylistFavouritePrefs
@@ -114,22 +115,16 @@ fun HomeScreen(
     onNavigateToSearch: () -> Unit = {},
     onNavigateToLibrary: () -> Unit = {}
 ) {
-    val homeFeedPage by homeViewModel.homeFeedPage.collectAsState()
+    val recents by homeViewModel.recents.collectAsState()
+    var showRecents by remember { mutableStateOf(false) }
     val personalizedSections by homeViewModel.personalizedSections.collectAsState()
     val isLoading by homeViewModel.isLoading.collectAsState()
     val isRefreshing by homeViewModel.isRefreshing.collectAsState()
-    val isLoadingMore by homeViewModel.isLoadingMoreState.collectAsState()
     val pullRefreshState = rememberPullToRefreshState()
 
-    LaunchedEffect(listState, personalizedSections.size) {
-        snapshotFlow {
-            val layoutInfo = listState.layoutInfo
-            val total = layoutInfo.totalItemsCount
-            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 0 && lastVisible >= total - 2
-        }.distinctUntilChanged().collect { nearEnd ->
-            if (nearEnd) homeViewModel.loadMoreHomeShelves()
-        }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress || listState.firstVisibleItemIndex > 0 }
+            .distinctUntilChanged().collect { homeViewModel.keepScrollPosition(it) }
     }
 
     val activeCollection by homeViewModel.activeCollection.collectAsState()
@@ -170,6 +165,9 @@ fun HomeScreen(
 
     SideEffect {
         homeChrome?.showFloatingTopBar = !showSettingsScreen && activeCollection == null
+        if (!showSettingsScreen) {
+            homeChrome?.currentRoute = null
+        }
         homeChrome?.onOpenProfile = { showAccountDialog = true }
         homeChrome?.onOpenSettings = { showSettingsScreen = true }
     }
@@ -177,6 +175,7 @@ fun HomeScreen(
     if (showSettingsScreen) {
         MeowsicSettingScreen(
             searchViewModel = searchViewModel,
+            homeChrome = homeChrome,
             onBack = { showSettingsScreen = false }
         )
         return
@@ -184,6 +183,26 @@ fun HomeScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var pendingSession by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun openHomeCard(item: HomeFeedItem) {
+        pendingSession?.cancel()
+        when (item) {
+            is HomeFeedItem.Track -> searchViewModel.playSongWithRadio(item.toSong())
+            is HomeFeedItem.Artist -> homeViewModel.openArtist(CircularArtistUi(item.id, item.title, item.thumbnailUrl))
+            is HomeFeedItem.Collection -> {
+                if (item.queue.isNotEmpty() || item.source == "favourites" || item.source.startsWith("local:")) {
+                    pendingSession = scope.launch {
+                        val resolved = homeViewModel.session(item)
+                        if (resolved != null) searchViewModel.playFromPlaylist(resolved.first, 0, resolved.second)
+                        else snackbarHostState.showSnackbar("No playable songs in this collection")
+                    }
+                } else {
+                    homeViewModel.openCollection(item)
+                }
+            }
+        }
+    }
+    if (showRecents) HomeHistory(recents, { showRecents = false }, ::openHomeCard)
     val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
     val isDark = LocalMeowsicDarkTheme.current
     val homeSheetBackdrop = rememberLayerBackdrop()
@@ -260,9 +279,9 @@ fun HomeScreen(
                         top = topBarClearance,
                         bottom = dockBottomPadding
                     ),
-                    verticalArrangement = Arrangement.spacedBy(26.dp)
+                    verticalArrangement = Arrangement.spacedBy(24.dp)
                 ) {
-                    if (isLoading && homeFeedPage == null && personalizedSections.isEmpty()) {
+                    if (isLoading && personalizedSections.isEmpty()) {
                         item(key = "home_loading") {
                             Box(
                                 modifier = Modifier
@@ -285,78 +304,17 @@ fun HomeScreen(
                         items(
                             items = personalizedSections,
                             key = { it.key },
-                            contentType = { section ->
-                                when (section) {
-                                    is MeowsicHomeSection.QuickStartPager -> "quick_start_pager"
-                                    is MeowsicHomeSection.TrendingTracks -> "trending"
-                                    is MeowsicHomeSection.CompactRecents -> "compact_recents"
-                                    is MeowsicHomeSection.MoreLikeArtist -> "more_like_artist"
-                                    is MeowsicHomeSection.StandardCarousel -> "carousel"
-                                    is MeowsicHomeSection.CircularArtists -> "circular_artists"
-                                }
-                            }
+                            contentType = { it.layout }
                         ) { section ->
                             MeowsicHomeSectionRenderer(
-                                section = section,
-                                onShowAllRecents = onNavigateToLibrary,
-                                onTrackClick = { track ->
-                                    searchViewModel.playSongWithRadio(track.toSong())
+                                section, onShowAllRecents = { showRecents = true },
+                                onTrack = { tracks, index ->
+                                    pendingSession?.cancel()
+                                    searchViewModel.playFromPlaylist(tracks.map { it.toSong() }, index)
                                 },
-                                onTrackMoreClick = { track ->
-                                    trackOptionsSong = track.toSong()
-                                },
-                                onCardClick = { card ->
-                                    if (card.isTrack) {
-                                        searchViewModel.playSongWithRadio(
-                                            Song(
-                                                id = card.id,
-                                                title = card.title,
-                                                artist = card.subtitle,
-                                                thumbnailUrl = card.thumbnailUrl
-                                            )
-                                        )
-                                    } else {
-                                        homeViewModel.openCollection(
-                                            HomeFeedItem.Collection(
-                                                id = card.id,
-                                                title = card.title,
-                                                subtitle = card.subtitle,
-                                                thumbnailUrl = card.thumbnailUrl,
-                                                isAlbum = card.isAlbum
-                                            )
-                                        )
-                                    }
-                                },
-                                onRecentClick = { recent ->
-                                    val song = recent.song ?: Song(
-                                        id = recent.id,
-                                        title = recent.title,
-                                        artist = recent.subtitle,
-                                        thumbnailUrl = recent.thumbnailUrl
-                                    )
-                                    searchViewModel.playSongWithRadio(song)
-                                },
-                                onArtistClick = { artist ->
-                                    homeViewModel.openArtist(artist)
-                                }
+                                onTrackMore = { trackOptionsSong = it.toSong() },
+                                onCard = ::openHomeCard
                             )
-                        }
-
-                        if (isLoadingMore) {
-                            item(key = "home_load_more") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 20.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.5.dp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
                         }
                     } else {
                         item(key = "home_error") {
@@ -397,6 +355,16 @@ fun HomeScreen(
             val (parsedAuthor, parsedMeta) = remember(playlistCollection.subtitle, playlistCollection.isAlbum) {
                 meowsicParseCollectionMeta(playlistCollection.subtitle, playlistCollection.isAlbum)
             }
+            val source = CollectionRecord(
+                playlistCollection.source.ifBlank {
+                    (if (playlistCollection.isAlbum) "album:" else "playlist:") + playlistCollection.id
+                },
+                playlistCollection.title, playlistCollection.thumbnailUrl, parsedAuthor
+            )
+            LaunchedEffect(source, activeCollectionSongs) {
+                libraryViewModel.rememberCollection(source, activeCollectionSongs,
+                    if (source.kind == "synced") null else isCollectionFavourited)
+            }
             val isThisPlaylistPlaying = isPlaying && currentSong != null &&
                 activeCollectionSongs.any { it.id == currentSong?.id }
             val heroCover = playlistCollection.thumbnailUrl.ifBlank {
@@ -431,6 +399,7 @@ fun HomeScreen(
                 onTogglePlaylistFavourite = {
                     val nowFav = MeowsicPlaylistFavouritePrefs.toggleFavourite(context, favKey)
                     isCollectionFavourited = nowFav
+                    libraryViewModel.rememberCollection(source, activeCollectionSongs, nowFav)
                     scope.launch {
                         snackbarHostState.showSnackbar(
                             if (nowFav) "Added playlist to Favourites" else "Removed playlist from Favourites"
@@ -445,17 +414,17 @@ fun HomeScreen(
                     if (activeSong != null && activeSong.id in trackIds && queueIds == trackIds) {
                         searchViewModel.togglePlayPause()
                     } else if (activeCollectionSongs.isNotEmpty()) {
-                        searchViewModel.playFromPlaylist(activeCollectionSongs, 0)
+                        searchViewModel.playFromPlaylist(activeCollectionSongs, 0, source.key)
                     }
                 },
                 onShuffleClick = {
                     if (activeCollectionSongs.isNotEmpty()) {
-                        searchViewModel.playFromPlaylist(activeCollectionSongs.shuffled(), 0)
+                        searchViewModel.playFromPlaylist(activeCollectionSongs.shuffled(), 0, source.key)
                     }
                 },
                 onDownloadAllClick = { downloadAllTracksWithFeedback(activeCollectionSongs) },
                 onTrackClick = { _, index ->
-                    searchViewModel.playFromPlaylist(activeCollectionSongs, index)
+                    searchViewModel.playFromPlaylist(activeCollectionSongs, index, source.key)
                 },
                 onToggleSongFavourite = { song ->
                     val wasFav = song.id in likedIds
@@ -666,6 +635,8 @@ fun HomeScreen(
 
     // Artist Tracklist Bottom Sheet
     activeCollection?.takeIf { activeCollectionIsArtist }?.let { collection ->
+        val source = CollectionRecord("artist:" + collection.id.ifBlank { collection.title },
+            collection.title, collection.thumbnailUrl, collection.title)
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
         ModalBottomSheet(
@@ -723,12 +694,21 @@ fun HomeScreen(
                         }
                     }
 
+                    val records by libraryViewModel.saved.collectAsState()
+                    val followed = records.any { it.key == source.key && it.savedAt > 0 }
+                    LaunchedEffect(source, activeCollectionSongs) {
+                        libraryViewModel.rememberCollection(source, activeCollectionSongs)
+                    }
+                    FilledTonalButton(onClick = {
+                        libraryViewModel.rememberCollection(source, activeCollectionSongs, !followed)
+                    }) { Text(if (followed) "Unfollow" else "Follow artist") }
+
                     if (activeCollectionSongs.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilledTonalButton(
                                 onClick = {
                                     val shuffled = activeCollectionSongs.shuffled()
-                                    searchViewModel.playFromPlaylist(shuffled, 0)
+                                    searchViewModel.playFromPlaylist(shuffled, 0, source.key)
                                     homeViewModel.closeCollectionSheet()
                                 },
                                 shape = CircleShape
@@ -739,7 +719,7 @@ fun HomeScreen(
                             }
                             Button(
                                 onClick = {
-                                    searchViewModel.playFromPlaylist(activeCollectionSongs, 0)
+                                    searchViewModel.playFromPlaylist(activeCollectionSongs, 0, source.key)
                                     homeViewModel.closeCollectionSheet()
                                 },
                                 shape = CircleShape
@@ -791,7 +771,7 @@ fun HomeScreen(
                                 onToggleLike = { libraryViewModel.toggleLike(song) },
                                 onMoreClick = { artistTrackActionSong = song },
                                 onClick = {
-                                    searchViewModel.playFromPlaylist(activeCollectionSongs, index)
+                                    searchViewModel.playFromPlaylist(activeCollectionSongs, index, source.key)
                                     homeViewModel.closeCollectionSheet()
                                 }
                             )
