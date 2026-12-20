@@ -4,10 +4,12 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
@@ -39,11 +41,117 @@
         <service
             android:name=".service.MusicService"
             android:exported="true"
-            android:foregroundServiceType="mediaPlayback">
+            android:foregroundServiceType="mediaPlayback"
+            android:stopWithTask="false">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicSlimStripWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Slim Strip">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_slim_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicWidgetActionReceiver" android:exported="false" />
+
+        <receiver android:name=".widget.MeowsicModernFlowWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Modern Flow">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_modern_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicCompactSquareWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Compact Square">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_compact_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicShowcaseWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Showcase">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_showcase_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicQuickMixWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Quick Mixes">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_quick_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicPlaylistsWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Playlists">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_playlists_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicAdaptiveQueueWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Adaptive Queue">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_adaptive_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicVinylWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Vinyl">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_vinyl_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicVintageTurntableWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Turntable">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_turntable_info" />
+        </receiver>
+
+        <receiver android:name=".widget.MeowsicInsightsWidgetReceiver"
+            android:exported="false" android:label="Meowsic · Insights">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/meowsic_widget_insights_info" />
+        </receiver>
+
+        <service android:name=".widget.MeowsicQueueWidgetService"
+            android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
