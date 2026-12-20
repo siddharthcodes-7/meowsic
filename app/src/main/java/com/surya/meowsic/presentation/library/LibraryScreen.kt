@@ -10,8 +10,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,31 +18,21 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,33 +40,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.DownloadForOffline
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.HideImage
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,16 +65,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,7 +84,7 @@ import com.surya.meowsic.data.auth.YouTubeAccountManager
 import com.surya.meowsic.data.cache.MeowsicQueryClient
 import com.surya.meowsic.data.cache.MeowsicQueryKeys
 import com.surya.meowsic.data.cache.QueryOptions
-import com.surya.meowsic.data.download.DownloadStatus
+import com.surya.meowsic.data.local.dao.CollectionRecord
 import com.surya.meowsic.data.download.MeowsicDownloadManager
 import com.surya.meowsic.data.home.MeowsicHomeFeedClient
 import com.surya.meowsic.data.local.model.PlaylistWithCount
@@ -121,7 +92,6 @@ import com.surya.meowsic.data.preferences.MeowsicAppearancePrefs
 import com.surya.meowsic.data.together.MeowsicTogetherEngine
 import com.surya.meowsic.domain.Song
 import com.surya.meowsic.presentation.components.MeowsicAddToPlaylistOverlay
-import com.surya.meowsic.presentation.components.MeowsicIcons
 import com.surya.meowsic.presentation.components.MeowsicPlaylistPickerItem
 import com.surya.meowsic.presentation.components.MeowsicTrackActionSheet
 import com.surya.meowsic.presentation.playlist.MeowsicArtistTracksSheet
@@ -133,50 +103,36 @@ import com.surya.meowsic.presentation.playlist.meowsicFetchArtistTopSongs
 import com.surya.meowsic.presentation.playlist.meowsicParseCollectionMeta
 import com.surya.meowsic.presentation.playlist.meowsicPlaylistYear
 import com.surya.meowsic.presentation.playlist.meowsicPrimaryArtistName
-import com.surya.meowsic.MeowsicLibraryChromeBridge
 import com.surya.meowsic.presentation.search.SearchViewModel
 import com.surya.meowsic.presentation.together.MeowsicTogetherScreen
+import com.surya.meowsic.service.PlaybackCallbacks
 import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
-import com.surya.meowsic.ui.theme.Glass
 import com.surya.meowsic.ui.theme.LocalMeowsicDarkTheme
-import com.surya.meowsic.ui.theme.LocalMeowsicMonochromeTheme
 import com.surya.meowsic.ui.theme.MeowsicDesignTokens
-import com.surya.meowsic.ui.theme.MeowsicNavTokens
 import com.surya.meowsic.ui.theme.barsBottomPadding
 import com.surya.meowsic.ui.theme.dockOverlayBottomClearance
 import com.surya.meowsic.ui.theme.liquidGlassSheet
 import kotlinx.coroutines.launch
-import java.io.File
-import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
-/**
- * Meowsic LibraryScreen implementation:
- * - presentation/screens/LibraryScreen.kt
- * - presentation/components/PlaylistContainer.kt
- * - presentation/components/PlaylistArtCollage.kt
- */
 @Composable
 fun LibraryScreen(
     searchViewModel: SearchViewModel = viewModel(),
-    libraryChrome: MeowsicLibraryChromeBridge? = null,
     listState: LazyListState = rememberLazyListState(),
+    initialCollection: String? = null,
 ) {
     val libraryViewModel: LibraryViewModel = viewModel()
-    val likedSongs by libraryViewModel.likedSongs.collectAsState()
-    val likedCount by libraryViewModel.likedCount.collectAsState()
+    val allLikes by libraryViewModel.likedSongs.collectAsState()
     val playlists by libraryViewModel.playlistsWithCount.collectAsState()
-    val playlistThumbnails by libraryViewModel.playlistThumbnails.collectAsState()
     val playlistIdsBySong by libraryViewModel.playlistIdsBySong.collectAsState()
     val togetherState by MeowsicTogetherEngine.state.collectAsState()
     val downloadedSongs by MeowsicDownloadManager.downloadedSongs.collectAsState()
-    val downloadStates by MeowsicDownloadManager.downloadStates.collectAsState()
     val accountState by YouTubeAccountManager.accountState.collectAsState()
     val ytPlaylists by YouTubeAccountManager.syncedPlaylists.collectAsState()
     val isSyncingYt by YouTubeAccountManager.isSyncingPlaylists.collectAsState()
     val currentSong by searchViewModel.currentSong.collectAsState()
     val isPlaying by searchViewModel.isPlaying.collectAsState()
+    val playback by PlaybackCallbacks.snapshots.collectAsState()
+    val playingKey = playback.playingCollection(currentSong?.id, isPlaying)
     val queue by searchViewModel.queue.collectAsState()
     val liquidGlassEnabled = LocalMeowsicLiquidGlassEnabled.current
     val libraryIsDark = LocalMeowsicDarkTheme.current
@@ -188,10 +144,12 @@ fun LibraryScreen(
     )
     val librarySnackbarPadding = libraryBottomPadding
 
-    var showLikedSongs by rememberSaveable { mutableStateOf(false) }
+    var showLikedSongs by rememberSaveable { mutableStateOf(initialCollection == "favourites") }
     val libraryListState = listState
     var showDownloadedSongs by rememberSaveable { mutableStateOf(false) }
-    var selectedPlaylistId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selectedPlaylistId by rememberSaveable {
+        mutableStateOf(initialCollection?.substringAfter("local:", "")?.toLongOrNull())
+    }
     var activeYtPlaylist by remember { mutableStateOf<SyncedYouTubePlaylist?>(null) }
     var ytPlaylistSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var isYtCollectionLoading by remember { mutableStateOf(false) }
@@ -217,18 +175,22 @@ fun LibraryScreen(
     var isArtistSheetLoading by remember { mutableStateOf(false) }
     var artistTrackActionSong by remember { mutableStateOf<Song?>(null) }
 
-    SideEffect {
-        libraryChrome?.showFloatingTopBar = selectedPlaylistId == null &&
-            activeYtPlaylist == null &&
-            !showLikedSongs &&
-            !showDownloadedSongs &&
-            artistSheetName == null
-        libraryChrome?.isInTogetherRoom = togetherState.inRoom
-        libraryChrome?.onOpenTogether = { showTogether = true }
-        libraryChrome?.onOpenCreatePlaylist = { showCreateDialog = true }
+    var offlineOnly by rememberSaveable { mutableStateOf(false) }
+    var remoteEntry by remember { mutableStateOf<CollectionRecord?>(null) }
+    val rootState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val offlineTracks = remember(downloadedSongs) { downloadedSongs.map { it.asSong() }.associateBy { it.id } }
+    val sourceKey = when {
+        showLikedSongs -> "favourites"
+        selectedPlaylistId != null -> "local:$selectedPlaylistId"
+        activeYtPlaylist != null -> remoteEntry?.key ?: accountState.scopeKey + activeYtPlaylist!!.browseId
+        else -> null
     }
+    var confirmDelete by remember { mutableStateOf<Long?>(null) }
 
-    val likedIds = remember(likedSongs) { likedSongs.map { it.id }.toSet() }
+    val likedIds = remember(allLikes) { allLikes.map { it.id }.toSet() }
+    val likedSongs = remember(allLikes, offlineOnly, offlineTracks) {
+        if (offlineOnly) allLikes.mapNotNull { offlineTracks[it.id] } else allLikes
+    }
     val downloadedIds = remember(downloadedSongs) { downloadedSongs.map { it.id }.toSet() }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -275,6 +237,12 @@ fun LibraryScreen(
         YouTubeAccountManager.init(context)
         MeowsicDownloadManager.init(context)
     }
+    LaunchedEffect(ytPlaylists, accountState.scopeKey) {
+        if (accountState.isLoggedIn) ytPlaylists.forEach {
+            libraryViewModel.rememberCollection(CollectionRecord(accountState.scopeKey + it.browseId,
+                it.title, it.thumbnailUrl, it.creatorName), saved = true)
+        }
+    }
     LaunchedEffect(accountState.isLoggedIn) {
         if (accountState.isLoggedIn) {
             YouTubeAccountManager.refreshUserPlaylists()
@@ -289,6 +257,12 @@ fun LibraryScreen(
     }
     LaunchedEffect(activeYtPlaylist) {
         val selected = activeYtPlaylist ?: return@LaunchedEffect
+        val entry = remoteEntry
+        if (offlineOnly && entry != null) {
+            ytPlaylistSongs = entry.ids.mapNotNull(offlineTracks::get)
+            isYtCollectionLoading = false
+            return@LaunchedEffect
+        }
         val cached = ytTracksCache[selected.browseId]
         if (!cached.isNullOrEmpty()) {
             ytPlaylistSongs = cached
@@ -297,7 +271,10 @@ fun LibraryScreen(
             isYtCollectionLoading = true
             ytPlaylistSongs = emptyList()
         }
-        val fetched = resolveYtPlaylistTracks(selected, forceRefresh = false)
+        val fetched = resolveYtPlaylistTracks(selected, forceRefresh = false).ifEmpty {
+            if (entry?.kind == "artist") meowsicFetchArtistTopSongs(entry.title) else emptyList()
+        }
+        if (entry != null && fetched.isNotEmpty()) libraryViewModel.rememberCollection(entry, fetched)
         if (fetched.isNotEmpty() || ytPlaylistSongs.isEmpty()) {
             ytPlaylistSongs = fetched
         }
@@ -319,7 +296,7 @@ fun LibraryScreen(
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
 
     val triggerSyncedPlaylistAction: (SyncedYouTubePlaylist, (List<Song>) -> Unit) -> Unit =
         { playlist, onTracksReady ->
@@ -379,13 +356,13 @@ fun LibraryScreen(
         val activeSong = currentSong
         val queueIds = queue.map { it.id }
         val trackIds = tracks.map { it.id }
-        val isActiveInPlaylist = activeSong != null &&
+        val isActiveInPlaylist = playback.source == sourceKey && activeSong != null &&
             activeSong.id in trackIds &&
             queueIds == trackIds
         if (isActiveInPlaylist) {
             searchViewModel.togglePlayPause()
         } else if (tracks.isNotEmpty()) {
-            searchViewModel.playFromPlaylist(tracks, 0)
+            searchViewModel.playFromPlaylist(tracks, 0, sourceKey)
         }
     }
 
@@ -432,12 +409,15 @@ fun LibraryScreen(
                     factory = PlaylistDetailViewModel.factory(app, localPlaylistId)
                 )
                 val playlist by detailViewModel.playlist.collectAsState()
-                val songs by detailViewModel.songs.collectAsState()
+                val localSongs by detailViewModel.songs.collectAsState()
+                val songs = remember(localSongs, offlineOnly, offlineTracks) {
+                    if (offlineOnly) localSongs.mapNotNull { offlineTracks[it.id] } else localSongs
+                }
                 val favKey = "local_$localPlaylistId"
                 var isPlaylistFav by remember(favKey) {
                     mutableStateOf(MeowsicPlaylistFavouritePrefs.isFavourited(context, favKey))
                 }
-                val isThisPlaying = isPlaying && currentSong != null && songs.any { it.id == currentSong?.id }
+                val isThisPlaying = playingKey != null && playingKey == sourceKey && songs.any { it.id == currentSong?.id }
                 val heroCover = playlist?.coverImagePath?.takeIf { it.isNotBlank() }
                     ?: songs.firstOrNull()?.thumbnailUrl
                 val playlistMeta = meowsicPlaylistYear(playlist?.createdAt)
@@ -474,11 +454,11 @@ fun LibraryScreen(
                     onPlaylistMoreClick = { showPlaylistMoreSheet = true },
                     onPlayAllClick = { playOrTogglePlaylist(songs) },
                     onShuffleClick = {
-                        if (songs.isNotEmpty()) searchViewModel.playFromPlaylist(songs.shuffled(), 0)
+                        if (songs.isNotEmpty()) searchViewModel.playFromPlaylist(songs.shuffled(), 0, sourceKey)
                     },
                     onDownloadAllClick = { downloadAllTracksWithFeedback(songs) },
                     onTrackClick = { _, index ->
-                        searchViewModel.playFromPlaylist(songs, index)
+                        searchViewModel.playFromPlaylist(songs, index, sourceKey)
                     },
                     onToggleSongFavourite = { song ->
                         val wasFav = song.id in likedIds
@@ -541,30 +521,27 @@ fun LibraryScreen(
                             scope.launch { snackbarHostState.showSnackbar("Restored default cover") }
                         },
                         onDeletePlaylist = {
-                            val deletedName = entity?.name ?: "Playlist"
-                            libraryViewModel.deletePlaylist(localPlaylistId, context)
-                            selectedPlaylistId = null
-                            scope.launch { snackbarHostState.showSnackbar("Deleted '$deletedName'") }
+                            confirmDelete = localPlaylistId
                         }
                     )
                 }
             }
             activeYtPlaylist != null -> {
                 val ytPlaylist = activeYtPlaylist!!
-                val favKey = "yt_${ytPlaylist.browseId}"
+                val savedRemote = remoteEntry?.kind in setOf("artist", "album", "playlist")
+                val favKey = if (savedRemote) "home_${ytPlaylist.browseId}" else "yt_${ytPlaylist.browseId}"
                 var isPlaylistFav by remember(favKey) {
-                    mutableStateOf(MeowsicPlaylistFavouritePrefs.isFavourited(context, favKey))
+                    mutableStateOf(savedRemote || MeowsicPlaylistFavouritePrefs.isFavourited(context, favKey))
                 }
                 val (ytAuthor, ytMeta) = remember(ytPlaylist.subtitle) {
                     meowsicParseCollectionMeta(ytPlaylist.subtitle, isAlbum = false)
                 }
-                val isThisPlaying = isPlaying && currentSong != null &&
-                    ytPlaylistSongs.any { it.id == currentSong?.id }
+                val isThisPlaying = playingKey != null && playingKey == sourceKey && ytPlaylistSongs.any { it.id == currentSong?.id }
                 val heroCover = ytPlaylist.thumbnailUrl.ifBlank { ytPlaylistSongs.firstOrNull()?.thumbnailUrl }
 
                 MeowsicPlaylistDetailScreen(
                     title = ytPlaylist.title,
-                    author = ytAuthor.ifBlank { "YouTube Music" },
+                    author = ytAuthor.ifBlank { remoteEntry?.creator.orEmpty() },
                     subtitleMeta = ytMeta,
                     description = null,
                     coverUrl = heroCover,
@@ -582,24 +559,21 @@ fun LibraryScreen(
                         activeYtPlaylist = null
                     },
                     onTogglePlaylistFavourite = {
-                        val nowFav = MeowsicPlaylistFavouritePrefs.toggleFavourite(context, favKey)
+                        val nowFav = if (remoteEntry?.kind == "artist") !isPlaylistFav
+                            else MeowsicPlaylistFavouritePrefs.toggleFavourite(context, favKey)
                         isPlaylistFav = nowFav
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (nowFav) "Added playlist to Favourites" else "Removed playlist from Favourites"
-                            )
-                        }
+                        if (savedRemote) remoteEntry?.let { libraryViewModel.rememberCollection(it, ytPlaylistSongs, nowFav) }
                     },
                     onPlaylistMoreClick = { showPlaylistMoreSheet = true },
                     onPlayAllClick = { playOrTogglePlaylist(ytPlaylistSongs) },
                     onShuffleClick = {
                         if (ytPlaylistSongs.isNotEmpty()) {
-                            searchViewModel.playFromPlaylist(ytPlaylistSongs.shuffled(), 0)
+                            searchViewModel.playFromPlaylist(ytPlaylistSongs.shuffled(), 0, sourceKey)
                         }
                     },
                     onDownloadAllClick = { downloadAllTracksWithFeedback(ytPlaylistSongs) },
                     onTrackClick = { _, index ->
-                        searchViewModel.playFromPlaylist(ytPlaylistSongs, index)
+                        searchViewModel.playFromPlaylist(ytPlaylistSongs, index, sourceKey)
                     },
                     onToggleSongFavourite = { song ->
                         val wasFav = song.id in likedIds
@@ -647,13 +621,12 @@ fun LibraryScreen(
                 }
             }
             showLikedSongs -> {
-                val isThisPlaying = isPlaying && currentSong != null &&
-                    likedSongs.any { it.id == currentSong?.id }
+                val isThisPlaying = playingKey != null && playingKey == sourceKey && likedSongs.any { it.id == currentSong?.id }
                 val authorLabel = accountState.accountName.takeIf { accountState.isLoggedIn && it.isNotBlank() }
                     ?: "Your Library"
 
                 MeowsicPlaylistDetailScreen(
-                    title = "Favourites",
+                    title = "Favourite Songs",
                     author = authorLabel,
                     subtitleMeta = "Playlist • ${likedSongs.size} ${if (likedSongs.size == 1) "track" else "tracks"}",
                     description = "Your favourited tracks across Meowsic",
@@ -671,16 +644,16 @@ fun LibraryScreen(
                         showLikedSongs = false
                     },
                     onTogglePlaylistFavourite = {
-                        scope.launch { snackbarHostState.showSnackbar("Favourites is pinned in your Library") }
+                        scope.launch { snackbarHostState.showSnackbar("Favourite Songs is pinned in your Library") }
                     },
                     onPlaylistMoreClick = { showPlaylistMoreSheet = true },
                     onPlayAllClick = { playOrTogglePlaylist(likedSongs) },
                     onShuffleClick = {
-                        if (likedSongs.isNotEmpty()) searchViewModel.playFromPlaylist(likedSongs.shuffled(), 0)
+                        if (likedSongs.isNotEmpty()) searchViewModel.playFromPlaylist(likedSongs.shuffled(), 0, sourceKey)
                     },
                     onDownloadAllClick = { downloadAllTracksWithFeedback(likedSongs) },
                     onTrackClick = { _, index ->
-                        searchViewModel.playFromPlaylist(likedSongs, index)
+                        searchViewModel.playFromPlaylist(likedSongs, index, sourceKey)
                     },
                     onToggleSongFavourite = { song ->
                         val wasFav = song.id in likedIds
@@ -710,7 +683,7 @@ fun LibraryScreen(
 
                 if (showPlaylistMoreSheet) {
                     MeowsicPlaylistOptionsSheet(
-                        title = "Favourites",
+                        title = "Favourite Songs",
                         subtitle = "${likedSongs.size} ${if (likedSongs.size == 1) "track" else "tracks"}",
                         coverUrl = likedSongs.firstOrNull()?.thumbnailUrl,
                         isLiquidGlassEnabled = liquidGlassEnabled,
@@ -726,453 +699,77 @@ fun LibraryScreen(
                     )
                 }
             }
-            showDownloadedSongs -> {
-                val offlineSongs = remember(downloadedSongs) {
-                    downloadedSongs.map { item ->
-                        val thumb = if (item.localThumbPath.isNotBlank()) {
-                            val file = File(item.localThumbPath)
-                            if (file.exists() && file.length() > 0L) {
-                                Uri.fromFile(file).toString()
-                            } else {
-                                item.remoteThumbUrl
-                            }
-                        } else {
-                            item.remoteThumbUrl
-                        }
-                        Song(
-                            id = item.id,
-                            title = item.title,
-                            artist = item.artist,
-                            thumbnailUrl = thumb
-                        )
-                    }
-                }
-                val totalDownloadedSizeFormatted = remember(downloadedSongs) {
-                    MeowsicDownloadManager.formatFileSize(downloadedSongs.sumOf { it.fileSizeBytes })
-                }
-                val isThisPlaying = isPlaying && currentSong != null &&
-                    offlineSongs.any { it.id == currentSong?.id }
-
-                MeowsicPlaylistDetailScreen(
-                    title = "Downloads",
-                    author = "Offline Library",
-                    subtitleMeta = "${downloadedSongs.size} ${if (downloadedSongs.size == 1) "track" else "tracks"} • $totalDownloadedSizeFormatted",
-                    description = null,
-                    coverUrl = offlineSongs.firstOrNull()?.thumbnailUrl,
-                    tracks = offlineSongs,
-                    isPlaylistFavourited = false,
-                    isThisPlaylistPlaying = isThisPlaying,
-                    isLiquidGlassEnabled = liquidGlassEnabled,
-                    isLocalPlaylist = false,
-                    favouriteSongIds = likedIds,
-                    downloadedSongIds = downloadedIds,
-                    currentSongId = currentSong?.id,
-                    isDownloadsMode = true,
-                    onDeleteAllDownloadsClick = {
-                        val snapshot = downloadedSongs.toList()
-                        snapshot.forEach { searchViewModel.deleteDownload(it.id) }
-                        scope.launch {
-                            snackbarHostState.showSnackbar("Deleted all downloaded songs")
-                        }
-                    },
-                    onDeleteDownloadedSongClick = { song ->
-                        searchViewModel.deleteDownload(song.id)
-                        scope.launch {
-                            snackbarHostState.showSnackbar("Removed '${song.title}' from Downloads")
-                        }
-                    },
-                    onBackClick = {
-                        showPlaylistMoreSheet = false
-                        showDownloadedSongs = false
-                    },
-                    onTogglePlaylistFavourite = {},
-                    onPlaylistMoreClick = { showPlaylistMoreSheet = true },
-                    onPlayAllClick = { playOrTogglePlaylist(offlineSongs) },
-                    onShuffleClick = {
-                        if (offlineSongs.isNotEmpty()) {
-                            searchViewModel.playFromPlaylist(offlineSongs.shuffled(), 0)
-                        }
-                    },
-                    onDownloadAllClick = {},
-                    onTrackClick = { _, index ->
-                        searchViewModel.playFromPlaylist(offlineSongs, index)
-                    },
-                    onToggleSongFavourite = { song ->
-                        val wasFav = song.id in likedIds
-                        libraryViewModel.toggleLike(song)
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (wasFav) "Removed from Favourites" else "Added to Favourites"
-                            )
-                        }
-                    },
-                    onDownloadSong = downloadTrackWithFeedback,
-                    onAddToPlaylist = { song -> songForPlaylistSheet = song },
-                    onPlayNext = { song ->
-                        searchViewModel.enqueueNext(song)
-                        scope.launch { snackbarHostState.showSnackbar("Playing '${song.title}' next") }
-                    },
-                    onAddToQueue = { song ->
-                        searchViewModel.addToQueue(song)
-                        scope.launch { snackbarHostState.showSnackbar("Added '${song.title}' to queue") }
-                    },
-                    onOpenArtist = openArtistSheet,
-                    onStartRadio = { song ->
-                        searchViewModel.playSongWithRadio(song)
-                        scope.launch { snackbarHostState.showSnackbar("Starting radio from '${song.title}'") }
-                    }
-                )
-
-                if (showPlaylistMoreSheet) {
-                    MeowsicPlaylistOptionsSheet(
-                        title = "Downloads",
-                        subtitle = "${downloadedSongs.size} ${if (downloadedSongs.size == 1) "track" else "tracks"} • $totalDownloadedSizeFormatted",
-                        coverUrl = offlineSongs.firstOrNull()?.thumbnailUrl,
-                        isLiquidGlassEnabled = liquidGlassEnabled,
-                        hasTracks = offlineSongs.isNotEmpty(),
-                        isDownloadsMode = true,
-                        onDismiss = { showPlaylistMoreSheet = false },
-                        onAddAllToQueue = {
-                            searchViewModel.addAllToQueue(offlineSongs)
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Added ${offlineSongs.size} tracks to queue")
-                            }
-                        }
-                    )
-                }
-            }
-            else -> {
-                val isDark = LocalMeowsicDarkTheme.current
-                val activeDownloadsCount = remember(downloadStates) {
-                    downloadStates.values.count { it is DownloadStatus.Downloading }
-                }
-                val downloadsSubtitle = if (activeDownloadsCount > 0) {
-                    "${downloadedSongs.size} offline • $activeDownloadsCount ↓"
-                } else {
-                    "${downloadedSongs.size} offline"
-                }
-                val playlistRows = remember(playlists, ytPlaylists) {
-                    buildList<LibraryPlaylistEntry> {
-                        playlists.forEach { add(LibraryPlaylistEntry.Local(it)) }
-                        ytPlaylists.distinctBy { it.browseId }.forEach { add(LibraryPlaylistEntry.Synced(it)) }
-                    }
-                }
-                val combinedGridRows = remember(playlistRows) { playlistRows.chunked(2) }
-                val totalPlaylistCount = playlistRows.size
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MeowsicDesignTokens.BackgroundBody)
-                ) {
-                // LazyColumn recorded cleanly into MainActivity's single root backdrop
-                LazyColumn(
-                    state = libraryListState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MeowsicDesignTokens.BackgroundBody),
-                    contentPadding = PaddingValues(top = statusBarTop + 72.dp, bottom = libraryBottomPadding)
-                ) {
-                    // Side-by-side Bento Quick Tiles
-                    item(key = "bento_tiles") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    horizontal = MeowsicDesignTokens.Space5,
-                                    vertical = MeowsicDesignTokens.Space2
-                                ),
-                            horizontalArrangement = Arrangement.spacedBy(MeowsicDesignTokens.Space3)
-                        ) {
-                            val isMonochrome = LocalMeowsicMonochromeTheme.current
-                            val bentoIconTint = if (isMonochrome) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MeowsicNavTokens.AppleRed
-                            }
-                            val bentoIconBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                            LibraryBentoTile(
-                                title = "Favourites",
-                                subtitle = "$likedCount tracks",
-                                icon = MeowsicIcons.StarFilled,
-                                iconBg = bentoIconBg,
-                                iconTint = bentoIconTint,
-                                onClick = { showLikedSongs = true },
-                                modifier = Modifier.weight(1f)
-                            )
-                            LibraryBentoTile(
-                                title = "Downloads",
-                                subtitle = downloadsSubtitle,
-                                icon = MeowsicIcons.CleanDownload,
-                                iconBg = bentoIconBg,
-                                iconTint = bentoIconTint,
-                                onClick = { showDownloadedSongs = true },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    // Section Header + 1-Tap List / Grid Switcher
-                    item(key = "playlists_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = MeowsicDesignTokens.Space5,
-                                    end = 12.dp,
-                                    top = MeowsicDesignTokens.Space5,
-                                    bottom = MeowsicDesignTokens.Space2
-                                ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Your Playlists",
-                                color = MeowsicDesignTokens.TextPrimary,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.width(MeowsicDesignTokens.Space2))
-                            Text(
-                                text = "$totalPlaylistCount",
-                                color = MeowsicDesignTokens.TextSecondary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(Modifier.weight(1f))
-                            IconButton(
-                                onClick = {
-                                    MeowsicAppearancePrefs.setLibraryPlaylistGridMode(context, !isGridView)
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                                    contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
-                                    tint = MeowsicDesignTokens.TextSecondary
-                                )
-                            }
-                        }
-                    }
-
-                    when {
-                        playlistRows.isEmpty() && accountState.isLoggedIn && isSyncingYt -> {
-                            item(key = "syncing_playlists") {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            horizontal = MeowsicDesignTokens.Space5,
-                                            vertical = MeowsicDesignTokens.Space2
-                                        ),
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = Glass.flatFill(isDark)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(
-                                                horizontal = MeowsicDesignTokens.Space5,
-                                                vertical = MeowsicDesignTokens.Space5
-                                            ),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(MeowsicDesignTokens.Space3)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            strokeWidth = 2.dp,
-                                            color = MeowsicDesignTokens.TextPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = "Syncing your playlists...",
-                                            color = MeowsicDesignTokens.TextSecondary,
-                                            fontSize = 14.sp
-                                        )
-                                    }
+            showDownloadedSongs -> ManageDownloadsScreen(
+                searchViewModel, downloadedSongs, libraryBottomPadding, onBack = { showDownloadedSongs = false }
+            )
+            else -> rootState.SaveableStateProvider("library") {
+                LibraryRoot(
+                    libraryViewModel, accountState, isGridView, libraryListState, libraryBottomPadding,
+                    togetherState.inRoom, isSyncingYt, playingKey, onDownloads = { showDownloadedSongs = true },
+                    onCreate = { showCreateDialog = true }, onTogether = { showTogether = true }
+                ) { item, action, offline ->
+                    val local = item.local
+                    val row = item.record
+                    val remote = item.synced ?: SyncedYouTubePlaylist(row.id, row.title, row.creator, row.artwork)
+                    when (action) {
+                        LibraryAction.Open -> {
+                            offlineOnly = offline
+                            when {
+                                item.favourite -> showLikedSongs = true
+                                local != null -> selectedPlaylistId = local.playlist.id
+                                else -> {
+                                    remoteEntry = row
+                                    ytPlaylistSongs = emptyList()
+                                    activeYtPlaylist = remote
                                 }
                             }
                         }
-                        playlistRows.isEmpty() -> {
-                            item(key = "empty_playlists") {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            horizontal = MeowsicDesignTokens.Space5,
-                                            vertical = MeowsicDesignTokens.Space2
-                                        ),
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = Glass.flatFill(isDark)
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(MeowsicDesignTokens.Space6),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .background(MeowsicDesignTokens.NeutralFill),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                                contentDescription = null,
-                                                tint = MeowsicDesignTokens.TextPrimary,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(MeowsicDesignTokens.Space3))
-                                        Text(
-                                            text = "No playlists yet",
-                                            color = MeowsicDesignTokens.TextPrimary,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Spacer(modifier = Modifier.height(MeowsicDesignTokens.Space1))
-                                        Text(
-                                            text = "Tap '+' above to build your first collection.",
-                                            color = MeowsicDesignTokens.TextSecondary,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-                            }
+                        LibraryAction.Rename -> playlistToRename = local
+                        LibraryAction.Cover -> {
+                            editingCoverPlaylistId = local?.playlist?.id
+                            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }
-                        !isGridView -> {
-                            // Mode A: Borderless Editorial Playlist Rows (local followed seamlessly by synced)
-                            items(playlistRows, key = { it.key }, contentType = { "library_playlist_row" }) { entry ->
-                                when (entry) {
-                                    is LibraryPlaylistEntry.Local -> {
-                                        val item = entry.item
-                                        val thumbs = playlistThumbnails[item.playlist.id].orEmpty()
-                                        MeowsicPlaylistEditorialRow(
-                                            item = item,
-                                            thumbnails = thumbs,
-                                            onClick = {
-                                                optionsTargetYtPlaylist = null
-                                                selectedPlaylistId = item.playlist.id
-                                            },
-                                            onRename = { playlistToRename = item },
-                                            onChangeCover = {
-                                                editingCoverPlaylistId = item.playlist.id
-                                                photoPickerLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                )
-                                            },
-                                            onRemoveCover = if (!item.playlist.coverImagePath.isNullOrBlank()) {
-                                                {
-                                                    libraryViewModel.updatePlaylistCover(item.playlist.id, null)
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar("Restored collage cover")
-                                                    }
-                                                }
-                                            } else null,
-                                            onDelete = {
-                                                libraryViewModel.deletePlaylist(item.playlist.id, context)
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar("Deleted '${item.playlist.name}'")
-                                                }
-                                            }
-                                        )
-                                    }
-                                    is LibraryPlaylistEntry.Synced -> {
-                                        val ytPlaylist = entry.playlist
-                                        val cachedCount = ytTracksCache[ytPlaylist.browseId]?.takeIf { it.isNotEmpty() }?.size
-                                        val subtitle = formatSyncedPlaylistSubtitle(ytPlaylist.subtitle, cachedCount)
-                                        SyncedPlaylistEditorialRow(
-                                            playlist = ytPlaylist,
-                                            subtitle = subtitle,
-                                            onClick = {
-                                                optionsTargetYtPlaylist = null
-                                                activeYtPlaylist = ytPlaylist
-                                            },
-                                            onMoreClick = { optionsTargetYtPlaylist = ytPlaylist }
-                                        )
-                                    }
-                                }
+                        LibraryAction.Reset -> local?.let { libraryViewModel.updatePlaylistCover(it.playlist.id, null) }
+                        LibraryAction.Delete -> local?.let { libraryViewModel.deletePlaylist(it.playlist.id, context) }
+                        LibraryAction.Remove -> {
+                            val key = "home_${row.id}"
+                            if (!item.artist && MeowsicPlaylistFavouritePrefs.isFavourited(context, key)) {
+                                MeowsicPlaylistFavouritePrefs.toggleFavourite(context, key)
                             }
+                            libraryViewModel.rememberCollection(row, saved = false)
                         }
-                        else -> {
-                            // Mode B: 2-Column Square Cover Grid (unified local + synced)
-                            items(
-                                items = combinedGridRows,
-                                key = { row -> "grid_row_${row.first().key}" },
-                                contentType = { "library_playlist_grid_row" }
-                            ) { rowItems ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            horizontal = MeowsicDesignTokens.Space5,
-                                            vertical = MeowsicDesignTokens.Space2
-                                        ),
-                                    horizontalArrangement = Arrangement.spacedBy(MeowsicDesignTokens.Space3)
-                                ) {
-                                    rowItems.forEach { entry ->
-                                        when (entry) {
-                                            is LibraryPlaylistEntry.Local -> {
-                                                val item = entry.item
-                                                val thumbs = playlistThumbnails[item.playlist.id].orEmpty()
-                                                MeowsicPlaylistGridTile(
-                                                    item = item,
-                                                    thumbnails = thumbs,
-                                                    onClick = {
-                                                        optionsTargetYtPlaylist = null
-                                                        selectedPlaylistId = item.playlist.id
-                                                    },
-                                                    onRename = { playlistToRename = item },
-                                                    onChangeCover = {
-                                                        editingCoverPlaylistId = item.playlist.id
-                                                        photoPickerLauncher.launch(
-                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                        )
-                                                    },
-                                                    onRemoveCover = if (!item.playlist.coverImagePath.isNullOrBlank()) {
-                                                        {
-                                                            libraryViewModel.updatePlaylistCover(item.playlist.id, null)
-                                                            scope.launch {
-                                                                snackbarHostState.showSnackbar("Restored collage cover")
-                                                            }
-                                                        }
-                                                    } else null,
-                                                    onDelete = {
-                                                        libraryViewModel.deletePlaylist(item.playlist.id, context)
-                                                        scope.launch {
-                                                            snackbarHostState.showSnackbar("Deleted '${item.playlist.name}'")
-                                                        }
-                                                    },
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                            is LibraryPlaylistEntry.Synced -> {
-                                                val ytPlaylist = entry.playlist
-                                                val cachedCount = ytTracksCache[ytPlaylist.browseId]?.takeIf { it.isNotEmpty() }?.size
-                                                val subtitle = formatSyncedPlaylistSubtitle(ytPlaylist.subtitle, cachedCount)
-                                                SyncedPlaylistGridTile(
-                                                    playlist = ytPlaylist,
-                                                    subtitle = subtitle,
-                                                    onClick = {
-                                                        optionsTargetYtPlaylist = null
-                                                        activeYtPlaylist = ytPlaylist
-                                                    },
-                                                    onMoreClick = { optionsTargetYtPlaylist = ytPlaylist },
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (rowItems.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
+                        LibraryAction.More -> optionsTargetYtPlaylist = item.synced
+                        LibraryAction.Next, LibraryAction.Download -> scope.launch {
+                            val onlyLocal = offline && action == LibraryAction.Next
+                            val songs = when {
+                                item.favourite -> allLikes
+                                local != null -> libraryViewModel.localTracks(local.playlist.id)
+                                onlyLocal -> row.ids.mapNotNull(offlineTracks::get)
+                                else -> resolveYtPlaylistTracks(remote).ifEmpty {
+                                    if (item.artist) meowsicFetchArtistTopSongs(row.title) else emptyList()
+                                }.also { libraryViewModel.rememberCollection(row, it) }
                             }
+                            val playable = if (onlyLocal) songs.mapNotNull { offlineTracks[it.id] } else songs
+                            if (playable.isEmpty()) snackbarHostState.showSnackbar("No playable tracks")
+                            else if (action == LibraryAction.Download) downloadAllTracksWithFeedback(playable)
+                            else searchViewModel.enqueueCollectionNext(playable, row.key)
                         }
                     }
                 }
             }
         }
         }
+
+        confirmDelete?.let { id ->
+            androidx.compose.material3.AlertDialog(onDismissRequest = { confirmDelete = null },
+                title = { Text("Delete playlist?") },
+                confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                    libraryViewModel.deletePlaylist(id, context)
+                    confirmDelete = null
+                    showPlaylistMoreSheet = false
+                    selectedPlaylistId = null
+                }) { Text("Delete") } },
+                dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } })
         }
 
         val activeSheetSong = songForPlaylistSheet
@@ -1250,12 +847,12 @@ fun LibraryScreen(
             onDismiss = { optionsTargetYtPlaylist = null },
             onPlayAll = { target ->
                 triggerSyncedPlaylistAction(target) { tracks ->
-                    searchViewModel.playFromPlaylist(tracks, 0)
+                    searchViewModel.playFromPlaylist(tracks, 0, accountState.scopeKey + target.browseId)
                 }
             },
             onShuffle = { target ->
                 triggerSyncedPlaylistAction(target) { tracks ->
-                    searchViewModel.playFromPlaylist(tracks.shuffled(), 0)
+                    searchViewModel.playFromPlaylist(tracks.shuffled(), 0, accountState.scopeKey + target.browseId)
                 }
             },
             onAddAllToQueue = { target ->
@@ -1428,20 +1025,6 @@ fun LibraryScreen(
     }
 }
 
-private sealed interface LibraryPlaylistEntry {
-    val key: String
-
-    data class Local(val item: PlaylistWithCount) : LibraryPlaylistEntry {
-        override val key: String get() = "local_${item.playlist.id}"
-    }
-
-    data class Synced(val playlist: SyncedYouTubePlaylist) : LibraryPlaylistEntry {
-        override val key: String get() = "yt_${playlist.browseId}"
-    }
-}
-
-private val SYNCED_TRACK_COUNT_REGEX = Regex("(\\d+)\\s+(?:tracks?|songs?)", RegexOption.IGNORE_CASE)
-
 private fun formatSyncedPlaylistSubtitle(
     rawSubtitle: String,
     cachedTrackCount: Int? = null
@@ -1466,75 +1049,6 @@ private fun formatSyncedPlaylistSubtitle(
     } else {
         "Playlist"
     }
-}
-
-@Composable
-private fun SyncedPlaylistEditorialRow(
-    playlist: SyncedYouTubePlaylist,
-    subtitle: String,
-    onClick: () -> Unit,
-    onMoreClick: () -> Unit
-) {
-    val coverUrl = remember(playlist.thumbnailUrl) {
-        SearchViewModel.upgradeToHighResArtwork(playlist.thumbnailUrl).ifBlank { null }
-    }
-    LibraryPlaylistRowContent(
-        title = playlist.title,
-        subtitle = subtitle,
-        coverPath = coverUrl,
-        thumbnails = emptyList(),
-        onClick = onClick,
-        trailingAction = {
-            IconButton(onClick = onMoreClick) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Playlist Options",
-                    tint = MeowsicDesignTokens.TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    )
-}
-
-@Composable
-private fun SyncedPlaylistGridTile(
-    playlist: SyncedYouTubePlaylist,
-    subtitle: String,
-    onClick: () -> Unit,
-    onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val coverUrl = remember(playlist.thumbnailUrl) {
-        SearchViewModel.upgradeToHighResArtwork(playlist.thumbnailUrl).ifBlank { null }
-    }
-    LibraryPlaylistGridTileContent(
-        title = playlist.title,
-        subtitle = subtitle,
-        coverPath = coverUrl,
-        thumbnails = emptyList(),
-        onClick = onClick,
-        modifier = modifier,
-        topEndOverlay = {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(MeowsicDesignTokens.Space2)
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(MeowsicDesignTokens.BackgroundBody.copy(alpha = 0.72f))
-            ) {
-                IconButton(onClick = onMoreClick, modifier = Modifier.fillMaxSize()) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Playlist Options",
-                        tint = MeowsicDesignTokens.TextPrimary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-        }
-    )
 }
 
 @Composable
@@ -1778,553 +1292,23 @@ private fun SyncedPlaylistOptionRow(
 }
 
 @Composable
-private fun Modifier.meowsicPressScale(interactionSource: MutableInteractionSource): Modifier {
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.98f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
-        label = "pressScale"
-    )
-    return this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    }
-}
-
-@Composable
-private fun LibraryBentoTile(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(20.dp)
-    val colorScheme = MaterialTheme.colorScheme
-    val isDark = LocalMeowsicDarkTheme.current
-
-    val containerModifier = modifier
-        .height(108.dp)
-        .meowsicPressScale(interactionSource)
-        .clip(shape)
-        .background(Glass.flatFill(isDark), shape)
-        .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            onClick = onClick
-        )
-
-    Column(
-        modifier = containerModifier.padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Top row: compact tonal icon badge on left + subtle arrow on right
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(iconBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = iconTint,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        // Bottom block: Full unobstructed title ("Favourites" / "Downloads") + muted track count
-        Column {
-            Text(
-                text = title,
-                color = colorScheme.onSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                color = colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlaylistCoverArtwork(
-    coverPath: String?,
-    title: String,
-    thumbnails: List<String>,
-    shape: Shape,
-    modifier: Modifier = Modifier,
-) {
-    val isDark = LocalMeowsicDarkTheme.current
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(Glass.flatFill(isDark), shape),
-        contentAlignment = Alignment.Center
-    ) {
-        if (!coverPath.isNullOrBlank()) {
-            AsyncImage(
-                model = coverPath,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            PlaylistArtCollage(
-                urls = thumbnails,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(MeowsicDesignTokens.Space1)
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlaylistOptionsMenu(
-    hasCustomCover: Boolean,
-    onRename: () -> Unit,
-    onChangeCover: () -> Unit,
-    onRemoveCover: (() -> Unit)?,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-    buttonModifier: Modifier = Modifier,
-    iconTint: Color = MeowsicDesignTokens.TextSecondary,
-    iconSize: androidx.compose.ui.unit.Dp = 20.dp
-) {
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    Box(modifier = modifier) {
-        IconButton(onClick = { menuExpanded = true }, modifier = buttonModifier) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "Playlist Options",
-                tint = iconTint,
-                modifier = Modifier.size(iconSize)
-            )
-        }
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false }
-        ) {
-            DropdownMenuItem(
-                text = { Text("Rename") },
-                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onRename()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("Change Cover") },
-                leadingIcon = { Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onChangeCover()
-                }
-            )
-            if (hasCustomCover && onRemoveCover != null) {
-                DropdownMenuItem(
-                    text = { Text("Remove Custom Cover") },
-                    leadingIcon = { Icon(Icons.Rounded.HideImage, contentDescription = null) },
-                    onClick = {
-                        menuExpanded = false
-                        onRemoveCover()
-                    }
-                )
-            }
-            DropdownMenuItem(
-                text = { Text("Delete") },
-                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onDelete()
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun LibraryPlaylistRowContent(
-    title: String,
-    subtitle: String,
-    coverPath: String?,
-    thumbnails: List<String>,
-    onClick: () -> Unit,
-    trailingAction: @Composable () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isDark = LocalMeowsicDarkTheme.current
-
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(20.dp),
-        color = Glass.flatFill(isDark),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                horizontal = MeowsicDesignTokens.Space4,
-                vertical = MeowsicDesignTokens.Space1
-            )
-            .meowsicPressScale(interactionSource)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = MeowsicDesignTokens.Space2,
-                    vertical = MeowsicDesignTokens.Space2
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PlaylistCoverArtwork(
-                coverPath = coverPath,
-                title = title,
-                thumbnails = thumbnails,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.size(56.dp)
-            )
-
-            Spacer(modifier = Modifier.width(MeowsicDesignTokens.Space3))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = MeowsicDesignTokens.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = MeowsicDesignTokens.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            trailingAction()
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MeowsicDesignTokens.TextSecondary.copy(alpha = 0.72f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun LibraryPlaylistGridTileContent(
-    title: String,
-    subtitle: String,
-    coverPath: String?,
-    thumbnails: List<String>,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    topEndOverlay: @Composable BoxScope.() -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isDark = LocalMeowsicDarkTheme.current
-
-    Column(
-        modifier = modifier.meowsicPressScale(interactionSource)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-        ) {
-            Surface(
-                onClick = onClick,
-                interactionSource = interactionSource,
-                shape = RoundedCornerShape(20.dp),
-                color = Glass.flatFill(isDark),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                PlaylistCoverArtwork(
-                    coverPath = coverPath,
-                    title = title,
-                    thumbnails = thumbnails,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-
-            topEndOverlay()
-        }
-
-        Spacer(modifier = Modifier.height(MeowsicDesignTokens.Space2))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick
-                )
-                .padding(horizontal = MeowsicDesignTokens.Space1)
-        ) {
-            Text(
-                text = title,
-                color = MeowsicDesignTokens.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                color = MeowsicDesignTokens.TextSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun MeowsicPlaylistEditorialRow(
-    item: PlaylistWithCount,
-    thumbnails: List<String>,
-    onClick: () -> Unit,
-    onRename: () -> Unit,
-    onChangeCover: () -> Unit,
-    onRemoveCover: (() -> Unit)? = null,
-    onDelete: () -> Unit
-) {
-    LibraryPlaylistRowContent(
-        title = item.playlist.name,
-        subtitle = "${item.songCount} ${if (item.songCount == 1) "track" else "tracks"}",
-        coverPath = item.playlist.coverImagePath,
-        thumbnails = thumbnails,
-        onClick = onClick,
-        trailingAction = {
-            PlaylistOptionsMenu(
-                hasCustomCover = !item.playlist.coverImagePath.isNullOrBlank(),
-                onRename = onRename,
-                onChangeCover = onChangeCover,
-                onRemoveCover = onRemoveCover,
-                onDelete = onDelete
-            )
-        }
-    )
-}
-
-@Composable
-private fun MeowsicPlaylistGridTile(
-    item: PlaylistWithCount,
-    thumbnails: List<String>,
-    onClick: () -> Unit,
-    onRename: () -> Unit,
-    onChangeCover: () -> Unit,
-    onRemoveCover: (() -> Unit)? = null,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    LibraryPlaylistGridTileContent(
-        title = item.playlist.name,
-        subtitle = "${item.songCount} ${if (item.songCount == 1) "track" else "tracks"}",
-        coverPath = item.playlist.coverImagePath,
-        thumbnails = thumbnails,
-        onClick = onClick,
-        modifier = modifier,
-        topEndOverlay = {
-            PlaylistOptionsMenu(
-                hasCustomCover = !item.playlist.coverImagePath.isNullOrBlank(),
-                onRename = onRename,
-                onChangeCover = onChangeCover,
-                onRemoveCover = onRemoveCover,
-                onDelete = onDelete,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(MeowsicDesignTokens.Space2)
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(MeowsicDesignTokens.BackgroundBody.copy(alpha = 0.72f)),
-                buttonModifier = Modifier.fillMaxSize(),
-                iconTint = MeowsicDesignTokens.TextPrimary,
-                iconSize = 17.dp
-            )
-        }
-    )
-}
-
-/**
- * Meowsic PlaylistArtCollage: presentation/components/PlaylistArtCollage.kt
- */
-@Composable
 fun PlaylistArtCollage(
     urls: List<String>,
     modifier: Modifier = Modifier
 ) {
-    val distinctUrls = remember(urls) { urls.filter { it.isNotBlank() }.distinct().take(4) }
-
-    if (distinctUrls.isEmpty()) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    if (urls.isEmpty()) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.MusicNote, null, tint = Secondary)
         }
         return
     }
 
-    BoxWithConstraints(modifier = modifier) {
-        val spacing = 3.dp
-        when (distinctUrls.size) {
-            1 -> {
-                AsyncImage(
-                    model = distinctUrls[0],
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                )
-            }
-            2 -> {
-                val circleSize = min(maxWidth.value, (maxHeight.value - spacing.value) / 2f).dp
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    distinctUrls.forEach { url ->
-                        AsyncImage(
-                            model = url,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(circleSize)
-                                .clip(CircleShape)
-                        )
-                    }
-                }
-            }
-            3 -> {
-                Layout(
-                    content = {
-                        distinctUrls.forEach { url ->
-                            AsyncImage(
-                                model = url,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.clip(CircleShape)
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                ) { measurables, constraints ->
-                    val w = constraints.maxWidth.toFloat()
-                    val h = constraints.maxHeight.toFloat()
-                    val s = spacing.toPx()
-                    val sqrt3 = sqrt(3f)
-
-                    val dFromW = (w - s) / 2f
-                    val dFromH = (2f * h - sqrt3 * s) / (2f + sqrt3)
-                    val d = min(dFromW, dFromH).coerceAtLeast(0f)
-                    val r = d / 2f
-                    val side = d + s
-
-                    val bboxW = 2f * r + side
-                    val bboxH = 2f * r + (sqrt3 / 2f) * side
-                    val leftOffset = (w - bboxW) / 2f
-                    val topOffset = (h - bboxH) / 2f
-
-                    val diameterInt = d.roundToInt()
-                    val childConstraints = Constraints.fixed(diameterInt, diameterInt)
-                    val placeables = measurables.map { it.measure(childConstraints) }
-
-                    val c0x = leftOffset + r + side / 2f
-                    val c0y = topOffset + r
-                    val c1x = leftOffset + r
-                    val c1y = topOffset + r + (sqrt3 / 2f) * side
-                    val c2x = leftOffset + r + side
-                    val c2y = c1y
-
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeables.getOrNull(0)?.place((c0x - r).roundToInt(), (c0y - r).roundToInt())
-                        placeables.getOrNull(1)?.place((c1x - r).roundToInt(), (c1y - r).roundToInt())
-                        placeables.getOrNull(2)?.place((c2x - r).roundToInt(), (c2y - r).roundToInt())
-                    }
-                }
-            }
-            else -> {
-                val cellSize = ((min(maxWidth.value, maxHeight.value) - spacing.value) / 2f).dp
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
-                        AsyncImage(
-                            model = distinctUrls[0],
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(cellSize)
-                                .clip(CircleShape)
-                        )
-                        AsyncImage(
-                            model = distinctUrls[1],
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(cellSize)
-                                .clip(CircleShape)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
-                        AsyncImage(
-                            model = distinctUrls[2],
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(cellSize)
-                                .clip(CircleShape)
-                        )
-                        AsyncImage(
-                            model = distinctUrls[3],
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(cellSize)
-                                .clip(CircleShape)
-                        )
-                    }
+    // Split the available pixels between cells. Only the outer cover is clipped.
+    Column(modifier) {
+        urls.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().weight(1f)) {
+                pair.forEach { url ->
+                    AsyncImage(url, null, Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
                 }
             }
         }
