@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="52dp" android:id="@+id/queue_row" android:orientation="horizontal" android:gravity="center_vertical">
+    <ImageView android:layout_width="3dp" android:layout_height="26dp" android:id="@+id/indicator" android:src="@drawable/bg_meowsic_red" android:layout_marginEnd="6dp" />
+    <ImageView android:layout_width="36dp" android:layout_height="36dp" android:id="@+id/art" android:src="@drawable/ic_meowsic_brand_badge" android:contentDescription="Open Now Playing" android:scaleType="fitCenter" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_vertical" android:layout_weight="1" android:layout_marginStart="8dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/track" android:text="Not Playing" android:textSize="14sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/artist" android:text="Tap to open Meowsic" android:textSize="12sp" android:textColor="#E6FFFFFF" android:textStyle="normal" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginTop="2dp" />
+    </LinearLayout>
+</LinearLayout>
