@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/widget_card" android:background="@drawable/bg_meowsic_vinyl" android:clipToOutline="true">
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/surface" android:src="@drawable/bg_meowsic_vinyl" android:scaleType="fitXY" />
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/art" android:src="@drawable/ic_meowsic_brand_badge" android:contentDescription="Open Now Playing" android:padding="6dp" android:layout_marginBottom="20dp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:orientation="horizontal" android:gravity="center_vertical" android:layout_gravity="bottom" android:layout_margin="5dp" android:paddingStart="10dp" android:background="@drawable/bg_meowsic_frost">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:id="@+id/track" android:text="Not Playing" android:textSize="12sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_weight="1" />
+        <FrameLayout android:layout_width="48dp" android:layout_height="48dp" android:id="@+id/play" android:contentDescription="Play" >
+            <ImageView android:layout_width="32dp" android:layout_height="32dp" android:id="@+id/play_icon" android:src="@drawable/ic_meowsic_play" android:layout_gravity="center" android:padding="8dp" android:background="@drawable/bg_meowsic_red" />
+        </FrameLayout>
+        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:id="@+id/next" android:src="@drawable/ic_meowsic_next" android:contentDescription="Next" android:layout_gravity="center" android:padding="13dp"  />
+    </LinearLayout>
+</FrameLayout>

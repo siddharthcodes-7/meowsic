@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/widget_card" android:background="@drawable/bg_meowsic_deck" android:clipToOutline="true">
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/surface" android:src="@drawable/bg_meowsic_deck" android:scaleType="fitXY" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="10dp" android:paddingVertical="2dp">
+        <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="0.85">
+            <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/art" android:src="@drawable/ic_meowsic_brand_badge" android:contentDescription="Open Now Playing" />
+            <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/ic_meowsic_tonearm" />
+        </FrameLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical" android:layout_weight="1.2" android:layout_marginStart="6dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_meowsic_brand_badge" android:alpha="0.9" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:text="Meowsic Hi-Fi" android:textSize="11sp" android:textColor="#FFE3C9" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_weight="1" android:layout_marginStart="6dp" />
+                <ImageView android:layout_width="48dp" android:layout_height="48dp" android:id="@+id/star" android:src="@drawable/ic_meowsic_star_outline" android:contentDescription="Add to favourites" android:layout_gravity="center" android:padding="11dp" />
+            </LinearLayout>
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/track" android:text="Not Playing" android:textSize="16sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginTop="6dp" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/artist" android:text="Tap to open Meowsic" android:textSize="12sp" android:textColor="#E6FFFFFF" android:textStyle="normal" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <FrameLayout android:layout_width="0dp" android:layout_height="48dp" android:id="@+id/prev" android:contentDescription="Previous" android:layout_weight="1">
+                    <ImageView android:layout_width="36dp" android:layout_height="36dp" android:id="@+id/prev_icon" android:src="@drawable/ic_meowsic_prev" android:layout_gravity="center" android:padding="8dp" android:background="@drawable/bg_meowsic_steel" />
+                </FrameLayout>
+                <FrameLayout android:layout_width="0dp" android:layout_height="48dp" android:id="@+id/play" android:contentDescription="Play" android:layout_weight="1">
+                    <ImageView android:layout_width="44dp" android:layout_height="44dp" android:id="@+id/play_icon" android:src="@drawable/ic_meowsic_play" android:layout_gravity="center" android:padding="8dp" android:background="@drawable/bg_meowsic_steel" />
+                </FrameLayout>
+                <FrameLayout android:layout_width="0dp" android:layout_height="48dp" android:id="@+id/next" android:contentDescription="Next" android:layout_weight="1">
+                    <ImageView android:layout_width="36dp" android:layout_height="36dp" android:id="@+id/next_icon" android:src="@drawable/ic_meowsic_next" android:layout_gravity="center" android:padding="8dp" android:background="@drawable/bg_meowsic_steel" />
+                </FrameLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
