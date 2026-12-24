@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/widget_card" android:background="@drawable/bg_meowsic_insights" android:clipToOutline="true">
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:id="@+id/surface" android:src="@drawable/bg_meowsic_insights" android:scaleType="fitXY" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical" android:paddingHorizontal="14dp" android:paddingVertical="9dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+            <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_meowsic_brand_badge" android:alpha="0.9" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="This Week on Meowsic" android:textSize="12sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="3" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginStart="6dp" />
+        </LinearLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="0dp" android:id="@+id/empty" android:text="Start listening to unlock your weekly stats" android:textSize="15sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="3" android:ellipsize="end" android:includeFontPadding="false" android:layout_weight="1" android:gravity="center" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:id="@+id/summary" android:orientation="horizontal" android:gravity="center_vertical" android:layout_weight="1" android:visibility="gone" android:layout_marginTop="4dp">
+            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical" android:layout_weight="1">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/minutes" android:text="0m" android:textSize="24sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/plays" android:text="" android:textSize="12sp" android:textColor="#E6FFFFFF" android:textStyle="normal" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:id="@+id/best_artist" android:text="" android:textSize="12sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:padding="6dp" android:background="@drawable/bg_meowsic_frost" android:layout_marginTop="4dp" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical" android:paddingHorizontal="8dp" android:layout_weight="1" android:background="@drawable/bg_meowsic_tile">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Top Track" android:textSize="11sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                    <ImageView android:layout_width="56dp" android:layout_height="56dp" android:id="@+id/art" android:src="@drawable/ic_meowsic_brand_badge" android:contentDescription="Open Now Playing" android:scaleType="fitCenter" />
+                    <FrameLayout android:layout_width="48dp" android:layout_height="48dp" android:id="@+id/top_play" android:contentDescription="Play top track">
+                        <ImageView android:layout_width="36dp" android:layout_height="36dp" android:id="@+id/top_play_icon" android:src="@drawable/ic_meowsic_play" android:layout_gravity="center" android:padding="8dp" android:background="@drawable/bg_meowsic_red" />
+                    </FrameLayout>
+                </LinearLayout>
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/track" android:text="" android:textSize="13sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
