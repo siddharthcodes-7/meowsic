@@ -10,6 +10,9 @@ import com.surya.meowsic.data.local.database.MeowsicDatabase
 import com.surya.meowsic.data.local.entities.PlaylistEntity
 import com.surya.meowsic.data.local.entities.SongEntity
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import com.surya.meowsic.data.local.dao.CollectionRecord
+import com.surya.meowsic.data.local.dao.ListeningDay
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,11 +37,11 @@ class MeowsicDatabaseMigrationTest {
     }
 
     @Test
-    fun migrate1To2_preservesAllPlaylistsCoversLikedSongsAndPlaylistMemberships() = runBlocking {
+    fun migrate1To3_preservesAllPlaylistsCoversLikedSongsAndPlaylistMemberships() = runBlocking {
         createVersion1DatabaseWithSampleData()
 
         val db = Room.databaseBuilder(context, MeowsicDatabase::class.java, testDbName)
-            .addMigrations(MeowsicDatabase.MIGRATION_1_2)
+            .addMigrations(MeowsicDatabase.MIGRATION_1_2, MeowsicDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 
@@ -62,7 +65,7 @@ class MeowsicDatabaseMigrationTest {
     @Test
     fun likingAndAddingSameSongAcrossMultiplePlaylists_preservesAllMemberships() = runBlocking {
         var db = Room.databaseBuilder(context, MeowsicDatabase::class.java, testDbName)
-            .addMigrations(MeowsicDatabase.MIGRATION_1_2)
+            .addMigrations(MeowsicDatabase.MIGRATION_1_2, MeowsicDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 
@@ -95,7 +98,7 @@ class MeowsicDatabaseMigrationTest {
 
         // 2. Reopen database to verify persistence across restarts
         db = Room.databaseBuilder(context, MeowsicDatabase::class.java, testDbName)
-            .addMigrations(MeowsicDatabase.MIGRATION_1_2)
+            .addMigrations(MeowsicDatabase.MIGRATION_1_2, MeowsicDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {
@@ -103,6 +106,41 @@ class MeowsicDatabaseMigrationTest {
             assertTrue(db.playlistDao().isSongInPlaylistDirect(playlistBId, songX.songId))
             assertTrue(db.likedSongDao().isLikedDirect(songX.songId))
             assertEquals("3:42", db.songDao().getSongById(songX.songId)?.duration)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun migrate2To3_preservesMembersAndAggregatesPlayback() = runBlocking {
+        createVersion1DatabaseWithSampleData()
+        val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(testDbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(2) {
+                override fun onCreate(db: SupportSQLiteDatabase) = error("Expected version 1 fixture")
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                    MeowsicDatabase.MIGRATION_1_2.migrate(db)
+                }
+            }).build()
+        FrameworkSQLiteOpenHelperFactory().create(configuration).use { it.writableDatabase }
+        val db = Room.databaseBuilder(context, MeowsicDatabase::class.java, testDbName)
+            .addMigrations(MeowsicDatabase.MIGRATION_1_2, MeowsicDatabase.MIGRATION_2_3)
+            .allowMainThreadQueries().build()
+        try {
+            assertTrue(db.likedSongDao().isLikedDirect("song_1"))
+            assertEquals(listOf("song_1", "song_2"), db.playlistDao().getPlaylistSongsDirect(1).map { it.songId })
+            val dao = db.collectionDao()
+            val entry = CollectionRecord("album:test", "My album")
+            dao.remember(entry, saved = true)
+            dao.remember(CollectionRecord(entry.key), played = true, pin = true)
+            val stored = requireNotNull(dao.get(entry.key))
+            assertEquals("My album", stored.title)
+            assertTrue(stored.savedAt > 0 && stored.pinnedAt > 0 && stored.lastPlayed > 0)
+            val listen = ListeningDay(10, "song_1", "One", "Artist", "", 5000, 1)
+            dao.add(listen)
+            dao.add(listen.copy(plays = 0))
+            dao.add(listen.copy(day = 17))
+            assertEquals(listen.copy(elapsed = 10000), dao.week(10).first().single())
         } finally {
             db.close()
         }
