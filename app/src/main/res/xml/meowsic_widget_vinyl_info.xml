@@ -1,0 +1,8 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="142dp" android:minHeight="142dp"
+    android:targetCellWidth="2" android:targetCellHeight="2"
+    android:minResizeWidth="142dp" android:minResizeHeight="142dp"
+    android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/widget_meowsic_vinyl"
+    android:previewLayout="@layout/widget_meowsic_vinyl" />
