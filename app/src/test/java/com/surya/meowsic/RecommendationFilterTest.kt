@@ -4,6 +4,9 @@ import com.surya.meowsic.data.recommendation.InteractionType
 import com.surya.meowsic.data.recommendation.MeowsicFeedQualityFilter
 import com.surya.meowsic.data.recommendation.MeowsicRecommendationEngine
 import com.surya.meowsic.domain.Song
+import com.surya.meowsic.data.home.HomeFeedSection
+import com.surya.meowsic.data.home.HomeShelfLayout
+import com.surya.meowsic.data.recommendation.*
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,7 +65,11 @@ class RecommendationFilterTest {
 
         MeowsicFeedQualityFilter.markNotInterested("bad_song", "Spam Artist, Featured")
         assertFalse(MeowsicFeedQualityFilter.isGenuineItem("bad_song", "Track", "Other Artist"))
-        assertFalse(MeowsicFeedQualityFilter.isGenuineItem("other_id", "Track", "Spam Artist"))
+        assertTrue(MeowsicFeedQualityFilter.isGenuineItem("other_id", "Track", "Spam Artist"))
+        val events = MeowsicRecommendationEngine.events.value
+        val now = events.first().timestampMs
+        assertTrue("spam artist" in buildTaste(events, emptyList(), emptyList(), now).cooled)
+        assertFalse("spam artist" in buildTaste(events, emptyList(), emptyList(), now + 2 * DAY).cooled)
     }
 
     @Test
@@ -74,20 +81,16 @@ class RecommendationFilterTest {
         MeowsicRecommendationEngine.recordEvent(likedArtistSong, InteractionType.LIKED)
         MeowsicRecommendationEngine.recordEvent(skippedSong, InteractionType.SKIPPED_EARLY, listenDurationSec = 10)
 
-        assertEquals("Arijit Singh", MeowsicRecommendationEngine.topArtists.value.first().artistName)
-        assertTrue(
-            MeowsicRecommendationEngine.scoreCandidate("fresh_id", "New Song", "Arijit Singh") >
-                MeowsicRecommendationEngine.scoreCandidate("s2", "Track 2", "Skipped Artist")
-        )
-
-        val candidates = listOf("a1", "a2", "a3", "a4", "a5", "a6")
-        val ranked = MeowsicRecommendationEngine.rankWithExploration(
-            candidates = candidates,
-            idSelector = { it },
-            titleSelector = { if (it == "a6") "New Hit" else "Other" },
-            subtitleSelector = { if (it == "a6") "Arijit Singh" else "Unknown" }
-        )
+        val profile = buildTaste(MeowsicRecommendationEngine.events.value, listOf(likedArtistSong),
+            emptyList(), System.currentTimeMillis())
+        assertEquals("arijit singh", profile.affinity.maxBy { it.value }.key)
+        assertFalse(profile.eligible("s2"))
+        val songs = (1..6).map { i ->
+            Song("a$i", "New song", if (i == 6) "Arijit Singh" else "Artist $i", "").homeTrack()
+        }
+        val ranked = rankHome(listOf(HomeFeedSection("tracks", "Tracks", layout = HomeShelfLayout.SONG_LIST,
+            items = songs + skippedSong.homeTrack())), profile).first().items
         assertEquals(6, ranked.size)
-        assertEquals("a6", ranked.first())
+        assertEquals("a6", ranked.first().id)
     }
 }
