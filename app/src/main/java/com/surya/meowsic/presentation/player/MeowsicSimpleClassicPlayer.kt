@@ -1,6 +1,9 @@
 package com.surya.meowsic.presentation.player
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -54,6 +57,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -79,8 +84,11 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.surya.meowsic.R
+import com.surya.meowsic.data.canvas.MeowsicVisualMedia
+import com.surya.meowsic.data.canvas.VisualMediaKind
 import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.data.lyrics.LyricsUiState
+import com.surya.meowsic.data.model.MeowsicTrackInfoData
 import com.surya.meowsic.domain.Song
 import com.surya.meowsic.presentation.components.MeowsicFavouriteStarIcon
 import com.surya.meowsic.presentation.components.MeowsicIcons
@@ -88,6 +96,8 @@ import com.surya.meowsic.presentation.home.SleepTimerCard
 import com.surya.meowsic.presentation.search.RepeatMode
 import com.surya.meowsic.presentation.search.SleepTimerUiState
 import com.surya.meowsic.presentation.search.SongThumbnailImage
+import com.surya.meowsic.ui.components.MeowsicAnimatedArtworkBox
+import com.surya.meowsic.ui.components.MeowsicSpotifyCanvasBackdrop
 import com.surya.meowsic.ui.glass.LocalAmbientPalette
 import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
 import com.surya.meowsic.ui.glass.formatDurationMs
@@ -135,6 +145,10 @@ fun MeowsicSimpleClassicPlayer(
     onCancelSleepTimer: () -> Unit,
     isInAnyPlaylist: Boolean = false,
     isOverlayOpen: Boolean = false,
+    trackInfo: MeowsicTrackInfoData? = null,
+    onOpenArtist: (name: String, channelId: String?, thumbnailUrl: String?) -> Unit = { _, _, _ -> },
+    visualMedia: MeowsicVisualMedia? = null,
+    isArtworkVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmbientPalette.current
@@ -142,6 +156,17 @@ fun MeowsicSimpleClassicPlayer(
     val playerBackdrop = rememberLayerBackdrop()
     val scrollState = rememberScrollState()
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+
+    val isCanvasVideo = visualMedia?.kind == VisualMediaKind.SPOTIFY_CANVAS
+    val isAnimatedCover = visualMedia?.kind == VisualMediaKind.ANIMATED_ARTWORK
+    var isCanvasFrameReady by remember(visualMedia?.videoUrl, isCanvasVideo) {
+        mutableStateOf(false)
+    }
+    val classicArtAlpha by animateFloatAsState(
+        targetValue = if (isCanvasVideo && isCanvasFrameReady) 0f else 1f,
+        animationSpec = tween(durationMillis = 350),
+        label = "classicCanvasHideArt"
+    )
 
     val accentDarkTint = palette.primaryContainer
     val accentBright = palette.primary
@@ -172,12 +197,26 @@ fun MeowsicSimpleClassicPlayer(
                     )
                 )
                 .layerBackdrop(playerBackdrop)
-        )
+        ) {
+            MeowsicSpotifyCanvasBackdrop(
+                videoUrl = visualMedia?.videoUrl,
+                enabled = isCanvasVideo,
+                isPlayingMusic = isPlaying,
+                isVisible = isArtworkVisible,
+                modifier = Modifier.fillMaxSize(),
+                onFirstFrameReadyChanged = { ready -> isCanvasFrameReady = ready }
+            )
+        }
 
         // Sibling 1: Scrollable Viewport 1 + Scroll-Down Lyrics Card
         Box(modifier = Modifier.fillMaxSize()) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val viewportHeight = maxHeight
+                val density = LocalDensity.current
+                val stickyThresholdPx = with(density) { (viewportHeight * 0.62f).toPx() }
+                val showStickyHeader by remember(stickyThresholdPx) {
+                    derivedStateOf { scrollState.value > stickyThresholdPx }
+                }
 
                 Column(
                     modifier = Modifier
@@ -218,17 +257,26 @@ fun MeowsicSimpleClassicPlayer(
                             Box(
                                 modifier = Modifier
                                     .size(artSize)
+                                    .graphicsLayer { alpha = classicArtAlpha }
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFF18181D)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                SongThumbnailImage(
-                                    thumbnailUrl = currentSong.thumbnailUrl,
-                                    videoId = currentSong.id,
-                                    contentDescription = currentSong.title,
-                                    iconTint = Color.White.copy(alpha = 0.65f),
+                                MeowsicAnimatedArtworkBox(
+                                    videoUrl = visualMedia?.videoUrl,
+                                    enabled = isAnimatedCover,
+                                    isPlayingMusic = isPlaying,
+                                    isVisible = isArtworkVisible,
                                     modifier = Modifier.fillMaxSize()
-                                )
+                                ) {
+                                    SongThumbnailImage(
+                                        thumbnailUrl = currentSong.thumbnailUrl,
+                                        videoId = currentSong.id,
+                                        contentDescription = currentSong.title,
+                                        iconTint = Color.White.copy(alpha = 0.65f),
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
 
@@ -272,7 +320,7 @@ fun MeowsicSimpleClassicPlayer(
                         )
                     }
 
-                    // Viewport 2: Scroll-Down Album-Tinted Lyrics Card
+                    // Viewport 2: Scroll-Down Liquid Glass Lyrics Card
                     MeowsicLyricsCard(
                         lyricsState = lyricsState,
                         currentPositionMs = positionMs,
@@ -281,15 +329,53 @@ fun MeowsicSimpleClassicPlayer(
                         onToggleRomanized = onToggleRomanized,
                         onSeekTo = onSeekTo,
                         onRetry = onRetryLyrics,
-                        onExpandFullscreen = onOpenLyrics
+                        onExpandFullscreen = onOpenLyrics,
+                        backdrop = playerBackdrop
                     )
+
+                    AnimatedVisibility(
+                        visible = trackInfo != null,
+                        enter = fadeIn() + expandVertically()
+                    ) {
+                        trackInfo?.let { info ->
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                MeowsicNowPlayingArtistCard(
+                                    info = info,
+                                    backdrop = playerBackdrop,
+                                    liquidGlassEnabled = liquidGlassEnabled,
+                                    onOpenArtist = onOpenArtist
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                MeowsicNowPlayingStatsCard(
+                                    info = info,
+                                    durationMs = durationMs,
+                                    backdrop = playerBackdrop,
+                                    liquidGlassEnabled = liquidGlassEnabled,
+                                    onSeekTo = onSeekTo
+                                )
+                            }
+                        }
+                    }
 
                     Spacer(
                         modifier = Modifier
                             .navigationBarsPadding()
-                            .height(24.dp)
+                            .height(20.dp)
                     )
                 }
+
+                MeowsicNowPlayingStickyHeader(
+                    visible = showStickyHeader && !isOverlayOpen,
+                    song = currentSong,
+                    isPlaying = isPlaying,
+                    isFavorite = isFavorite,
+                    backdrop = playerBackdrop,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    onFavoriteToggle = onFavoriteToggle,
+                    onPlayPause = onPlayPause,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
         }
     }

@@ -105,12 +105,16 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.surya.meowsic.R
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.surya.meowsic.data.canvas.MeowsicVisualMedia
+import com.surya.meowsic.data.canvas.VisualMediaKind
 import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.domain.Song
 import com.surya.meowsic.presentation.components.MeowsicFavouriteStarIcon
 import com.surya.meowsic.presentation.components.MeowsicIcons
 import com.surya.meowsic.presentation.search.RepeatMode
 import com.surya.meowsic.presentation.search.SearchViewModel
+import com.surya.meowsic.ui.components.MeowsicAnimatedArtworkBox
+import com.surya.meowsic.ui.components.MeowsicSpotifyCanvasBackdrop
 import com.surya.meowsic.ui.glass.LocalAmbientPalette
 import com.surya.meowsic.ui.glass.LocalMeowsicLiquidGlassEnabled
 import com.surya.meowsic.ui.glass.formatDurationMs
@@ -128,8 +132,8 @@ import kotlin.math.roundToInt
 private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
 
 enum class MeowsicSimpleUiVariant(val label: String, val subtitle: String) {
-    SIMPLE_UI_1("Simple UI 1", "Full-bleed melting artwork & volume bar"),
-    SIMPLE_UI_2("Simple UI 2", "Classic clean player with scroll-down lyrics")
+    SIMPLE_UI_1("UI 1", "Full-bleed melting artwork & volume bar"),
+    SIMPLE_UI_2("UI 2", "Classic clean player with scroll-down lyrics")
 }
 
 /**
@@ -210,6 +214,8 @@ fun MeowsicSimpleImmersivePlayer(
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
     isInAnyPlaylist: Boolean = false,
+    visualMedia: MeowsicVisualMedia? = null,
+    isArtworkVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmbientPalette.current
@@ -261,7 +267,10 @@ fun MeowsicSimpleImmersivePlayer(
             currentSong = currentSong,
             backgroundArtworkUrl = artworkUrl,
             palette = palette,
-            playerBackdrop = playerBackdrop
+            playerBackdrop = playerBackdrop,
+            isPlaying = isPlaying,
+            visualMedia = visualMedia,
+            isArtworkVisible = isArtworkVisible
         )
 
         Column(
@@ -319,10 +328,23 @@ private fun SimpleImmersiveBackdrop(
     currentSong: Song,
     backgroundArtworkUrl: String,
     palette: LiquidGlassTokens.AmbientPalette,
-    playerBackdrop: LayerBackdrop
+    playerBackdrop: LayerBackdrop,
+    isPlaying: Boolean,
+    visualMedia: MeowsicVisualMedia?,
+    isArtworkVisible: Boolean
 ) {
     val context = LocalContext.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val isCanvasVideo = visualMedia?.kind == VisualMediaKind.SPOTIFY_CANVAS
+    val isAnimatedCover = visualMedia?.kind == VisualMediaKind.ANIMATED_ARTWORK
+    var isCanvasFrameReady by remember(visualMedia?.videoUrl, isCanvasVideo) {
+        mutableStateOf(false)
+    }
+    val artLayerAlpha by animateFloatAsState(
+        targetValue = if (isCanvasVideo && isCanvasFrameReady) 0f else 1f,
+        animationSpec = tween(durationMillis = 350),
+        label = "immersiveCanvasHideArt"
+    )
 
     Box(
         modifier = Modifier
@@ -386,6 +408,15 @@ private fun SimpleImmersiveBackdrop(
                 .background(Color.Black.copy(alpha = 0.28f))
         )
 
+        MeowsicSpotifyCanvasBackdrop(
+            videoUrl = visualMedia?.videoUrl,
+            enabled = isCanvasVideo,
+            isPlayingMusic = isPlaying,
+            isVisible = isArtworkVisible,
+            modifier = Modifier.fillMaxSize(),
+            onFirstFrameReadyChanged = { ready -> isCanvasFrameReady = ready }
+        )
+
         // Layer 2: Full-width 1:1 artwork positioned below the status bar, melting top and bottom
         Box(
             modifier = Modifier
@@ -393,7 +424,10 @@ private fun SimpleImmersiveBackdrop(
                 .padding(top = statusBarTop + 36.dp)
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .graphicsLayer(
+                    compositingStrategy = CompositingStrategy.Offscreen,
+                    alpha = artLayerAlpha
+                )
                 .drawWithContent {
                     drawContent()
                     drawRect(
@@ -408,12 +442,20 @@ private fun SimpleImmersiveBackdrop(
                     )
                 }
         ) {
-            SimpleUncroppedArtwork(
-                thumbnailUrl = currentSong.thumbnailUrl,
-                videoId = currentSong.id,
-                contentDescription = currentSong.title,
+            MeowsicAnimatedArtworkBox(
+                videoUrl = visualMedia?.videoUrl,
+                enabled = isAnimatedCover,
+                isPlayingMusic = isPlaying,
+                isVisible = isArtworkVisible,
                 modifier = Modifier.fillMaxSize()
-            )
+            ) {
+                SimpleUncroppedArtwork(
+                    thumbnailUrl = currentSong.thumbnailUrl,
+                    videoId = currentSong.id,
+                    contentDescription = currentSong.title,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // Layer 3: Subtle top gradient so status bar & dismiss button stay legible
