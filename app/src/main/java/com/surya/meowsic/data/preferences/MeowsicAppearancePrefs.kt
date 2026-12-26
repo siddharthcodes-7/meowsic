@@ -11,6 +11,8 @@ object MeowsicAppearancePrefs {
     private const val KEY_HIGH_REFRESH_RATE = "high_refresh_rate_enabled"
     private const val KEY_DOWNLOAD_QUALITY = "download_quality"
     private const val KEY_LIBRARY_PLAYLIST_GRID_MODE = "library_playlist_grid_mode"
+    private const val KEY_ANIMATED_ARTWORK_ENABLED = "animated_artwork_enabled"
+    private const val KEY_LYRICS_FONT_SCALE = "lyrics_font_scale"
 
     @Volatile
     private var initialized = false
@@ -27,6 +29,12 @@ object MeowsicAppearancePrefs {
     private val _libraryPlaylistGridMode = MutableStateFlow(false)
     val libraryPlaylistGridMode: StateFlow<Boolean> = _libraryPlaylistGridMode.asStateFlow()
 
+    private val _animatedArtworkEnabled = MutableStateFlow(false)
+    val animatedArtworkEnabled: StateFlow<Boolean> = _animatedArtworkEnabled.asStateFlow()
+
+    private val _lyricsFontScale = MutableStateFlow(1.0f)
+    val lyricsFontScale: StateFlow<Float> = _lyricsFontScale.asStateFlow()
+
     fun init(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _compactNavMode.value = prefs.getBoolean(KEY_COMPACT_NAV, false)
@@ -34,6 +42,8 @@ object MeowsicAppearancePrefs {
         val savedQuality = prefs.getString(KEY_DOWNLOAD_QUALITY, MeowsicDownloadQuality.MEDIUM_129.name)
         _downloadQuality.value = MeowsicDownloadQuality.fromName(savedQuality)
         _libraryPlaylistGridMode.value = prefs.getBoolean(KEY_LIBRARY_PLAYLIST_GRID_MODE, false)
+        _animatedArtworkEnabled.value = prefs.getBoolean(KEY_ANIMATED_ARTWORK_ENABLED, false)
+        _lyricsFontScale.value = prefs.getFloat(KEY_LYRICS_FONT_SCALE, 1.0f).coerceIn(0.95f, 1.25f)
         initialized = true
     }
 
@@ -74,6 +84,25 @@ object MeowsicAppearancePrefs {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_LIBRARY_PLAYLIST_GRID_MODE, enabled)
+            .apply()
+    }
+
+    fun setAnimatedArtworkEnabled(context: Context, enabled: Boolean) {
+        _animatedArtworkEnabled.value = enabled
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ANIMATED_ARTWORK_ENABLED, enabled)
+            .apply()
+    }
+
+    fun toggleLyricsFontScale(context: Context) {
+        val next = if (_lyricsFontScale.value >= 1.1f) 1.0f else 1.18f
+        _lyricsFontScale.value = next
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_LYRICS_FONT_SCALE, next)
             .apply()
     }
 }
