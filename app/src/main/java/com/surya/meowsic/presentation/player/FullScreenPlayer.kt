@@ -2,7 +2,9 @@ package com.surya.meowsic.presentation.player
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -69,6 +71,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +93,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -100,8 +104,11 @@ import coil.compose.AsyncImage
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.surya.meowsic.data.canvas.MeowsicVisualMedia
+import com.surya.meowsic.data.canvas.VisualMediaKind
 import com.surya.meowsic.data.download.DownloadStatus
 import com.surya.meowsic.data.download.MeowsicDownloadManager
+import com.surya.meowsic.data.preferences.MeowsicAppearancePrefs
 import com.surya.meowsic.presentation.components.MeowsicAddToPlaylistOverlay
 import com.surya.meowsic.presentation.components.MeowsicFavouriteStarIcon
 import com.surya.meowsic.presentation.components.MeowsicIcons
@@ -110,6 +117,8 @@ import com.surya.meowsic.presentation.library.LibraryViewModel
 import com.surya.meowsic.presentation.library.PlaylistNameDialog
 import com.surya.meowsic.presentation.search.RepeatMode
 import com.surya.meowsic.presentation.search.SearchViewModel
+import com.surya.meowsic.ui.components.MeowsicAnimatedArtworkBox
+import com.surya.meowsic.ui.components.MeowsicSpotifyCanvasBackdrop
 import com.surya.meowsic.ui.glass.AutoScrollingText
 import com.surya.meowsic.ui.glass.LocalAmbientPalette
 import com.surya.meowsic.ui.glass.formatDurationMs
@@ -136,6 +145,7 @@ private enum class LastClickedControl { NONE, PREVIOUS, PLAY_PAUSE, NEXT }
 fun FullScreenPlayer(
     viewModel: SearchViewModel,
     onDismiss: () -> Unit,
+    onOpenArtist: (name: String, channelId: String?, thumbnailUrl: String?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val libraryViewModel: LibraryViewModel = viewModel()
@@ -150,6 +160,8 @@ fun FullScreenPlayer(
     val queue by viewModel.queue.collectAsState()
     val currentIndex by viewModel.currentIndex.collectAsState()
     val lyricsState by viewModel.lyricsState.collectAsState()
+    val trackInfo by viewModel.trackInfo.collectAsState()
+    val lyricsFontScale by MeowsicAppearancePrefs.lyricsFontScale.collectAsState()
 
     val currentSong = song ?: return
     val isLiked by remember(currentSong.id) {
@@ -175,9 +187,23 @@ fun FullScreenPlayer(
     val sleepTimerState by viewModel.sleepTimerState.collectAsState()
     val simpleUiEnabled by MeowsicSimpleUiPreferences.enabled.collectAsState()
     val simpleUiVariant by MeowsicSimpleUiPreferences.variant.collectAsState()
+    val isFullScreenOpen by viewModel.isFullScreenOpen.collectAsState()
+    val visualMedia by viewModel.visualMedia.collectAsState()
+    val isMediaVisible = isFullScreenOpen && !showFullscreenLyrics
+    val isCanvasVideo = visualMedia?.kind == VisualMediaKind.SPOTIFY_CANVAS
+    val isAnimatedCover = visualMedia?.kind == VisualMediaKind.ANIMATED_ARTWORK
+    var isDefaultCanvasFrameReady by remember(visualMedia?.videoUrl, isCanvasVideo) {
+        mutableStateOf(false)
+    }
+    val defaultArtCardAlpha by animateFloatAsState(
+        targetValue = if (isCanvasVideo && isDefaultCanvasFrameReady) 0f else 1f,
+        animationSpec = tween(durationMillis = 350),
+        label = "defaultCanvasHideArt"
+    )
     LaunchedEffect(Unit) {
         MeowsicDownloadManager.init(context)
         MeowsicSimpleUiPreferences.init(context)
+        MeowsicAppearancePrefs.ensureInit(context)
     }
 
     val handleDownloadClick: () -> Unit = {
@@ -260,6 +286,8 @@ fun FullScreenPlayer(
                         onOpenQueue = { showQueueSheet = true },
                         onOpenLyrics = { showFullscreenLyrics = true },
                         isInAnyPlaylist = isInAnyPlaylist,
+                        visualMedia = visualMedia,
+                        isArtworkVisible = isMediaVisible,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -299,6 +327,10 @@ fun FullScreenPlayer(
                         onCancelSleepTimer = { viewModel.cancelSleepTimer() },
                         isInAnyPlaylist = isInAnyPlaylist,
                         isOverlayOpen = isAnyPlayerOverlayOpen,
+                        trackInfo = trackInfo,
+                        onOpenArtist = onOpenArtist,
+                        visualMedia = visualMedia,
+                        isArtworkVisible = isMediaVisible,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -320,7 +352,12 @@ fun FullScreenPlayer(
                 isPlaying = isPlaying,
                 palette = palette,
                 showRomanized = showRomanized,
+                isFavorite = isLiked,
+                visualMedia = visualMedia,
+                lyricsFontScale = lyricsFontScale,
                 onToggleRomanized = { showRomanized = !showRomanized },
+                onToggleLyricsFontScale = { MeowsicAppearancePrefs.toggleLyricsFontScale(context) },
+                onFavoriteToggle = { libraryViewModel.toggleLike(currentSong) },
                 onSeekTo = { viewModel.seekTo(it) },
                 onPlayPause = { viewModel.togglePlayPause() },
                 onPrevious = { viewModel.playPrevious() },
@@ -383,12 +420,25 @@ fun FullScreenPlayer(
                         )
                 )
             }
+            MeowsicSpotifyCanvasBackdrop(
+                videoUrl = visualMedia?.videoUrl,
+                enabled = isCanvasVideo,
+                isPlayingMusic = isPlaying,
+                isVisible = isMediaVisible,
+                modifier = Modifier.fillMaxSize(),
+                onFirstFrameReadyChanged = { ready -> isDefaultCanvasFrameReady = ready }
+            )
         }
 
         // Sibling 1+: Foreground player controls & expandable sheets (NEVER nested inside playerBackdrop)
         Box(modifier = Modifier.fillMaxSize()) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val viewportHeight = maxHeight
+                val density = LocalDensity.current
+                val stickyThresholdPx = with(density) { (viewportHeight * 0.62f).toPx() }
+                val showStickyHeader by remember(stickyThresholdPx) {
+                    derivedStateOf { scrollState.value > stickyThresholdPx }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -489,9 +539,14 @@ fun FullScreenPlayer(
                         .graphicsLayer {
                             scaleX = artworkScale
                             scaleY = artworkScale
+                            alpha = defaultArtCardAlpha
                         }
                         .shadow(
-                            elevation = if (isPlaying) 28.dp else 10.dp,
+                            elevation = if (defaultArtCardAlpha > 0.05f) {
+                                if (isPlaying) 28.dp else 10.dp
+                            } else {
+                                0.dp
+                            },
                             shape = RoundedCornerShape(32.dp),
                             spotColor = palette.primary
                         ),
@@ -509,35 +564,45 @@ fun FullScreenPlayer(
                         var currentArtworkUrl by remember(highResArtworkUrl) { mutableStateOf(highResArtworkUrl) }
                         var artworkFailed by remember(highResArtworkUrl) { mutableStateOf(false) }
 
-                        if (currentArtworkUrl.isNotBlank() && !artworkFailed) {
-                            AsyncImage(
-                                model = coil.request.ImageRequest.Builder(context)
-                                    .data(currentArtworkUrl)
-                                    .addHeader(
-                                        "User-Agent",
-                                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                        MeowsicAnimatedArtworkBox(
+                            videoUrl = visualMedia?.videoUrl,
+                            enabled = isAnimatedCover,
+                            isPlayingMusic = isPlaying,
+                            isVisible = isMediaVisible,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                if (currentArtworkUrl.isNotBlank() && !artworkFailed) {
+                                    AsyncImage(
+                                        model = coil.request.ImageRequest.Builder(context)
+                                            .data(currentArtworkUrl)
+                                            .addHeader(
+                                                "User-Agent",
+                                                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                                            )
+                                            .size(coil.size.Size.ORIGINAL)
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = currentSong.title,
+                                        contentScale = ContentScale.Crop,
+                                        onError = {
+                                            if (currentArtworkUrl != fallbackUrl && fallbackUrl.isNotBlank()) {
+                                                currentArtworkUrl = fallbackUrl
+                                            } else {
+                                                artworkFailed = true
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
                                     )
-                                    .size(coil.size.Size.ORIGINAL)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = currentSong.title,
-                                contentScale = ContentScale.Crop,
-                                onError = {
-                                    if (currentArtworkUrl != fallbackUrl && fallbackUrl.isNotBlank()) {
-                                        currentArtworkUrl = fallbackUrl
-                                    } else {
-                                        artworkFailed = true
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = palette.onPrimaryContainer,
-                                modifier = Modifier.size(84.dp)
-                            )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = palette.onPrimaryContainer,
+                                        modifier = Modifier.size(84.dp)
+                                    )
+                                }
+                            }
                         }
 
                         if (isResolving || isBuffering) {
@@ -748,7 +813,7 @@ fun FullScreenPlayer(
             )
         }
 
-        // 7. Scroll-Down Lyrics Card
+        // 7. Scroll-Down Liquid Glass Lyrics Card
         MeowsicLyricsCard(
             lyricsState = lyricsState,
             currentPositionMs = positionMs,
@@ -757,11 +822,50 @@ fun FullScreenPlayer(
             onToggleRomanized = { showRomanized = !showRomanized },
             onSeekTo = { viewModel.seekTo(it) },
             onRetry = { viewModel.retryLyrics() },
-            onExpandFullscreen = { showFullscreenLyrics = true }
+            onExpandFullscreen = { showFullscreenLyrics = true },
+            backdrop = playerBackdrop
         )
 
-        Spacer(modifier = Modifier.navigationBarsPadding().height(24.dp))
+        // 8. Scroll-Down "Artists" Spotlight Card & Track Info / Description Card (Liquid Glass)
+        AnimatedVisibility(
+            visible = trackInfo != null,
+            enter = fadeIn() + expandVertically()
+        ) {
+            trackInfo?.let { info ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    MeowsicNowPlayingArtistCard(
+                        info = info,
+                        backdrop = playerBackdrop,
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        onOpenArtist = onOpenArtist
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    MeowsicNowPlayingStatsCard(
+                        info = info,
+                        durationMs = durationMs,
+                        backdrop = playerBackdrop,
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        onSeekTo = { viewModel.seekTo(it) }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.navigationBarsPadding().height(20.dp))
     }
+
+    MeowsicNowPlayingStickyHeader(
+        visible = showStickyHeader && !showFullscreenLyrics,
+        song = currentSong,
+        isPlaying = isPlaying,
+        isFavorite = isLiked,
+        backdrop = playerBackdrop,
+        liquidGlassEnabled = liquidGlassEnabled,
+        onFavoriteToggle = { libraryViewModel.toggleLike(currentSong) },
+        onPlayPause = { viewModel.togglePlayPause() },
+        modifier = Modifier.align(Alignment.TopCenter)
+    )
 }
 
         SnackbarHost(
@@ -796,7 +900,12 @@ fun FullScreenPlayer(
             isPlaying = isPlaying,
             palette = palette,
             showRomanized = showRomanized,
+            isFavorite = isLiked,
+            visualMedia = visualMedia,
+            lyricsFontScale = lyricsFontScale,
             onToggleRomanized = { showRomanized = !showRomanized },
+            onToggleLyricsFontScale = { MeowsicAppearancePrefs.toggleLyricsFontScale(context) },
+            onFavoriteToggle = { libraryViewModel.toggleLike(currentSong) },
             onSeekTo = { viewModel.seekTo(it) },
             onPlayPause = { viewModel.togglePlayPause() },
             onPrevious = { viewModel.playPrevious() },
@@ -826,8 +935,8 @@ fun FullScreenPlayer(
             )
         },
         onDismiss = { showQueueSheet = false },
-        onSongClick = { clickedSong, _ ->
-            viewModel.playSong(clickedSong, queue)
+        onSongClick = { clickedSong, clickedIndex ->
+            viewModel.playFromQueue(clickedIndex, clickedSong)
             showQueueSheet = false
         },
         formatDuration = { it.duration }
@@ -908,7 +1017,12 @@ private fun FullscreenLyricsOverlayHost(
     isPlaying: Boolean,
     palette: LiquidGlassTokens.AmbientPalette,
     showRomanized: Boolean,
+    isFavorite: Boolean,
+    visualMedia: MeowsicVisualMedia?,
+    lyricsFontScale: Float,
     onToggleRomanized: () -> Unit,
+    onToggleLyricsFontScale: () -> Unit,
+    onFavoriteToggle: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -929,7 +1043,12 @@ private fun FullscreenLyricsOverlayHost(
             isPlaying = isPlaying,
             palette = palette,
             showRomanized = showRomanized,
+            isFavorite = isFavorite,
+            visualMedia = visualMedia,
+            lyricsFontScale = lyricsFontScale,
             onToggleRomanized = onToggleRomanized,
+            onToggleLyricsFontScale = onToggleLyricsFontScale,
+            onFavoriteToggle = onFavoriteToggle,
             onSeekTo = onSeekTo,
             onPlayPause = onPlayPause,
             onPrevious = onPrevious,
@@ -1029,6 +1148,7 @@ private fun rememberDefaultPlayerTonalPalette(
     )
 }
 
+@Composable
 private fun Modifier.defaultPlayerSurface(
     backdrop: Backdrop,
     liquidGlassEnabled: Boolean,
